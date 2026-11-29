@@ -204,6 +204,16 @@
   St.hasCloud = () => !!fb;
   St._mergeFamily = mergeFamily; St._canon = canon;
 
+  // Natural read-aloud voice: a Cloud Function (source/server) returns MP3 audio as base64
+  let speakFn = null;
+  St.speakCloud = async function (data) {
+    if (!fb || !St.sync.user) { const e = new Error('Not signed in'); e.code = 'functions/unauthenticated'; throw e; }
+    if (!speakFn) { const FN = await import(FB + 'firebase-functions.js'); speakFn = FN.httpsCallable(FN.getFunctions(fb.app, 'europe-west2'), 'speak', { timeout: 15000 }); }
+    const res = await speakFn(data);
+    if (!res || !res.data || !res.data.audio) throw new Error('No audio came back');
+    return res.data.audio;
+  };
+
   if (G.addEventListener) {
     G.addEventListener('pagehide', () => St.flush());
     G.addEventListener('visibilitychange', () => { if (G.document && G.document.visibilityState === 'hidden') St.flush(); });

@@ -3533,6 +3533,16 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
   St.hasCloud = () => !!fb;
   St._mergeFamily = mergeFamily; St._canon = canon;
 
+  // Natural read-aloud voice: a Cloud Function (source/server) returns MP3 audio as base64
+  let speakFn = null;
+  St.speakCloud = async function (data) {
+    if (!fb || !St.sync.user) { const e = new Error('Not signed in'); e.code = 'functions/unauthenticated'; throw e; }
+    if (!speakFn) { const FN = await import(FB + 'firebase-functions.js'); speakFn = FN.httpsCallable(FN.getFunctions(fb.app, 'europe-west2'), 'speak', { timeout: 15000 }); }
+    const res = await speakFn(data);
+    if (!res || !res.data || !res.data.audio) throw new Error('No audio came back');
+    return res.data.audio;
+  };
+
   if (G.addEventListener) {
     G.addEventListener('pagehide', () => St.flush());
     G.addEventListener('visibilitychange', () => { if (G.document && G.document.visibilityState === 'hidden') St.flush(); });
@@ -3557,27 +3567,86 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
   const plain = (h) => String(h || '').replace(/<span class="frac"><span>([^<]*)<\/span><span>([^<]*)<\/span><\/span>/g, ' $1/$2 ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').replace(/ ([?.,])/g, '$1').trim();
 
   /* ---------------- read-aloud ---------------- */
-  const tts = (TT.tts = { ok: typeof window.speechSynthesis !== 'undefined' && typeof window.SpeechSynthesisUtterance !== 'undefined', voice: null, voices: [] });
+  // Two voices: a natural Google voice (through the family's Firebase project) when signed in, and the
+  // device's own voice as a backup (offline, device-only mode, or if the natural voice can't be reached).
+  const tts = (TT.tts = { dev: typeof window.speechSynthesis !== 'undefined' && typeof window.SpeechSynthesisUtterance !== 'undefined', voice: null, voices: [], clips: new Map(), seq: 0, downAt: 0 });
+  TT.CLOUD_VOICES = [['Aoede', 'Aoede (woman)'], ['Kore', 'Kore (woman)'], ['Leda', 'Leda (woman)'], ['Puck', 'Puck (man)'], ['Charon', 'Charon (man)']];
+  tts.cloudOn = () => !!(St.data && St.config() && St.sync.user && fam().voice.cloud !== false && Date.now() - tts.downAt > 5 * 60000);
+  Object.defineProperty(tts, 'ok', { get: () => tts.cloudOn() || tts.dev });
+  // device voices: prefer clear British voices; Apple's novelty and older "Eloquence" voices come last
+  const vScore = (v) => (/en[-_]GB/i.test(v.lang) ? 40 : /en[-_](AU|IE|NZ)/i.test(v.lang) ? 12 : 0) + (/natural|neural|online|premium|enhanced/i.test(v.name) ? 30 : 0)
+    + (/google uk english|serena|kate|martha|libby|sonia|stephanie|daniel|arthur|jamie|oliver|ryan|maisie/i.test(v.name) ? 15 : 0)
+    - (/grandma|grandpa|rocko|bad news|good news|bahh|bells|boing|bubbles|cellos|jester|organ|superstar|trinoids|whisper|wobble|zarvox|albert|junior|ralph/i.test(v.name) ? 60 : /\b(eddy|flo|reed|sandy|shelley|fred|kathy)\b/i.test(v.name) ? 20 : 0);
   tts.load = () => {
-    if (!tts.ok) return;
-    tts.voices = speechSynthesis.getVoices().filter((v) => /^en/i.test(v.lang));
+    if (!tts.dev) return;
+    tts.voices = speechSynthesis.getVoices().filter((v) => /^en/i.test(v.lang)).sort((a, b) => vScore(b) - vScore(a));
     const want = St.data && fam().voice && fam().voice.uri;
-    tts.voice = tts.voices.find((v) => v.voiceURI === want) || tts.voices.find((v) => /en-GB/i.test(v.lang) && /female|serena|kate|martha|libby|sonia|google uk english female/i.test(v.name)) || tts.voices.find((v) => /en-GB/i.test(v.lang)) || tts.voices[0] || null;
+    tts.voice = tts.voices.find((v) => v.voiceURI === want) || tts.voices[0] || null;
   };
-  tts.clean = (t) => String(t).replace(/□|▢/g, ' box ').replace(/_{2,}/g, ' blank ').replace(/×/g, ' times ').replace(/÷/g, ' divided by ').replace(/−/g, ' minus ').replace(/ = /g, ' equals ').replace(/ \+ /g, ' plus ').replace(/£(\d+)\.(\d\d)/g, '£$1 $2').replace(/(\d)\s?cm²/g, '$1 square centimetres').replace(/°C/g, ' degrees').replace(/°/g, ' degrees').replace(/\bY(\d)\b/g, 'Year $1');
-  tts.speak = (t) => {
-    if (!tts.ok || !t) return;
+  tts.clean = (t) => String(t).replace(/□|▢/g, ' box ').replace(/_{2,}/g, ' blank ').replace(/×/g, ' times ').replace(/÷/g, ' divided by ').replace(/−/g, ' minus ').replace(/ = /g, ' equals ').replace(/ \+ /g, ' plus ').replace(/£(\d+)\.(\d\d)/g, '£$1 $2').replace(/(\d)\s?cm²/g, '$1 square centimetres').replace(/°C/g, ' degrees').replace(/°/g, ' degrees').replace(/\bY(\d)\b/g, 'Year $1').replace(/\s+/g, ' ').trim();
+  const rate = () => (St.data && fam().voice && Number(fam().voice.rate)) || 0.9;
+  function devSpeak(text) {
+    if (!tts.dev || !text) return;
     try {
       speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(tts.clean(t));
-      u.lang = 'en-GB'; u.rate = (St.data && fam().voice && fam().voice.rate) || 0.9; u.pitch = 1.05;
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = 'en-GB'; u.rate = rate(); u.pitch = 1.05;
       if (tts.voice) u.voice = tts.voice;
       speechSynthesis.speak(u);
     } catch (e) {}
+  }
+  // one <audio> element, "unlocked" by the first tap, because iPads and Kindles only allow sound after a tap
+  const audio = typeof Audio !== 'undefined' ? new Audio() : null;
+  const silentWav = () => { const n = 400, b = new ArrayBuffer(44 + n * 2), v = new DataView(b), w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0))); w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 8000, true); v.setUint32(28, 16000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true); return URL.createObjectURL(new Blob([b], { type: 'audio/wav' })); };
+  let unlocked = false;
+  const unlock = () => { if (unlocked || !audio) return; unlocked = true; try { audio.src = silentWav(); const p = audio.play(); if (p && p.catch) p.catch(() => { unlocked = false; }); } catch (e) { unlocked = false; } };
+  ['pointerdown', 'touchend', 'keydown'].forEach((ev) => document.addEventListener(ev, unlock, true));
+  if (audio) { audio.preservesPitch = true; audio.webkitPreservesPitch = true; }
+  // clips are kept in memory and in the browser's cache, so each phrase is fetched once per device
+  const clipKey = (text) => (fam().voice.cloudVoice || 'Aoede') + '|' + text;
+  function clip(text) {
+    const k = clipKey(text);
+    if (tts.clips.has(k)) return tts.clips.get(k);
+    const p = (async () => {
+      const ck = 'https://tts.cache/' + encodeURIComponent(k);
+      let blob = null;
+      try { if (window.caches) { const r = await (await caches.open('tts-v1')).match(ck); if (r) blob = await r.blob(); } } catch (e) {}
+      if (!blob) {
+        const b64 = await St.speakCloud({ text, voice: fam().voice.cloudVoice || 'Aoede' });
+        const bin = atob(b64), u8 = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+        blob = new Blob([u8], { type: 'audio/mpeg' });
+        try { if (window.caches) await (await caches.open('tts-v1')).put(ck, new Response(blob, { headers: { 'Content-Type': 'audio/mpeg' } })); } catch (e) {}
+      }
+      return URL.createObjectURL(blob);
+    })();
+    tts.clips.set(k, p);
+    p.catch(() => tts.clips.delete(k));
+    return p;
+  }
+  function cloudFailed(e) {
+    const code = String((e && e.code) || '');
+    if (/resource-exhausted/.test(code)) { tts.downAt = Date.now(); if (!tts.warned) { tts.warned = true; toast("Today's read-aloud limit is used up, so the device voice is being used."); } }
+    else if (/not-found|unavailable|internal|permission|unauthenticated|failed-precondition/.test(code) || !navigator.onLine) tts.downAt = Date.now();
+    tts.lastError = code || (e && e.message) || 'error';
+  }
+  tts.speak = (t) => {
+    if (!t) return;
+    const text = tts.clean(t).slice(0, 500);
+    if (!text) return;
+    tts.stop();
+    const my = ++tts.seq;
+    if (!tts.cloudOn() || !audio) return devSpeak(text);
+    clip(text).then((url) => {
+      if (my !== tts.seq) return;
+      audio.src = url; audio.playbackRate = Math.max(0.6, Math.min(1.3, rate() / 0.9));
+      const p = audio.play(); if (p && p.catch) p.catch(() => { if (my === tts.seq) devSpeak(text); });
+    }).catch((e) => { cloudFailed(e); if (my === tts.seq) devSpeak(text); });
   };
-  tts.stop = () => { try { tts.ok && speechSynthesis.cancel(); } catch (e) {} };
-  if (tts.ok) { tts.load(); speechSynthesis.onvoiceschanged = tts.load; }
-  tts.usable = () => tts.ok && (tts.voices.length > 0 || !speechSynthesis.getVoices);
+  // fetch a clip ahead of time (the next question), without playing it
+  tts.prefetch = (t) => { if (!t || !tts.cloudOn() || !audio) return; const text = tts.clean(t).slice(0, 500); if (text) clip(text).catch(cloudFailed); };
+  tts.stop = () => { tts.seq++; try { audio && !audio.paused && audio.pause(); } catch (e) {} try { tts.dev && speechSynthesis.cancel(); } catch (e) {} };
+  if (tts.dev) { tts.load(); speechSynthesis.onvoiceschanged = tts.load; }
 
   /* ---------------- helpers ---------------- */
   const toast = (msg, ms) => { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), ms || 2600); };
@@ -3804,6 +3873,7 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
     const s = UI.ses, it = s.items[s.i], q = it.q, c = kid();
     if (!s.st.shownAt) s.st.shownAt = now();
     if (!s.st.spoken) { s.st.spoken = true; if (tts.ok && (q.speak || (c.settings.autoRead && q.type !== 'read'))) tts.speak(q.say || plain(q.ph) || q.prompt); }
+    const nx = s.items[s.i + 1]; if (nx && nx.q && (nx.q.speak || (c.settings.autoRead && nx.q.type !== 'read'))) tts.prefetch(nx.q.say || plain(nx.q.ph) || nx.q.prompt);
     const ti = document.getElementById('ti');
     if (ti && !s.st.lock) { ti.focus(); ti.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); A.tcheck(); } }; ti.oninput = () => (s.st.v = ti.value); }
   };
@@ -3929,6 +3999,7 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
     const items = mock ? W.buildTest(c, r) : W.buildPractice(c, pr, r);
     if (!items.length) return toast('No words to practise yet!');
     UI.ses = { id: TT.uid(), kind: 'weekly', mock, items, i: 0, start: now(), stars: 0, correct: 0, answered: 0, tries: 0, st: {}, r, ans: [], ctx: { year: y, typing: !!c.settings.typing, noAudio: !tts.ok, mock } };
+    if (mock) items.forEach((it) => { it.q = W.question(r, it, 'test', UI.ses.ctx); tts.prefetch(it.q.say); });
     go('wplay');
   }
   VIEWS.wplay = () => {
@@ -3946,6 +4017,7 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
   AFTER.wplay = () => {
     const s = UI.ses, q = s.items[s.i].q, st = s.st;
     if (!st.spoken) { st.spoken = true; if (tts.ok) tts.speak(q.peek ? q.answer : q.say); }
+    const nx = s.items[s.i + 1]; if (nx) tts.prefetch(nx.q ? (nx.q.peek ? nx.q.answer : nx.q.say) : `${nx.w}. ${W.sentence(nx) ? W.sentence(nx) + ' ' : ''}${nx.w}.`);
     const ti = document.getElementById('ti');
     if (ti && !st.lock) { ti.focus(); ti.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); A.tcheck(); } }; ti.oninput = () => (st.v = ti.value); }
   };
@@ -4284,18 +4356,30 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
     const voices = tts.voices || [];
     return `<div class="panel"><h3>Children</h3>${fam().children.map((c) => `<div class="row" style="padding:6px 0"><span style="font-size:30px">${c.avatar}</span><b>${esc(c.name)}</b><span class="pill">${TT.yearName(TT.childYear(c))}</span><div class="spacer"></div><button class="btn small" data-a="csettings" data-c="${c.id}">Settings</button></div>`).join('')}<button class="btn blue" data-a="addchild" style="margin-top:10px">+ Add a child</button></div>
       <div class="panel"><h3>Sync across devices</h3>${!cfg ? '<p>Sync is not set up yet, so progress is saved on this device only. Use the setup guide to connect a free Firebase account.</p>' : u ? `<p><span class="syncdot ${St.sync.status}"></span> Signed in as <b>${esc(u.email)}</b>. Progress syncs automatically.</p><p class="small muted">To set up another device, open this link on it once, then sign in:</p><div class="row"><input class="field" style="flex:1;padding:10px;border:2px solid var(--line);border-radius:10px;background:var(--card)" readonly value="${esc(St.setupLink())}" id="sl"><button class="btn small" data-a="copylink">Copy</button></div><p style="margin-top:12px"><button class="btn small ghost" data-a="signout">Sign out on this device</button></p>` : `<p>Sync is set up but this device is not signed in.</p><button class="btn blue" data-a="gosignin">Sign in</button>`}</div>
-      <div class="panel"><h3>Read-aloud voice</h3>${tts.ok ? `<div class="field"><label for="vv">Voice</label><select id="vv">${voices.map((v) => `<option value="${esc(v.voiceURI)}" ${tts.voice && tts.voice.voiceURI === v.voiceURI ? 'selected' : ''}>${esc(v.name)} (${esc(v.lang)})</option>`).join('') || '<option>Default</option>'}</select></div><div class="field"><label for="vr">Speed</label><select id="vr">${[[0.7, 'Slow'], [0.85, 'A bit slow'], [0.9, 'Normal'], [1.05, 'A bit fast']].map(([r, l]) => `<option value="${r}" ${Number(fam().voice.rate) === r ? 'selected' : ''}>${l}</option>`).join('')}</select></div><button class="btn small" data-a="voicetest">▶ Test the voice</button>` : '<p>This browser cannot read aloud. Listening questions are switched off on this device.</p>'}</div>
+      <div class="panel"><h3>Read-aloud voice</h3>${voicePanel(voices)}</div>
       <div class="panel"><h3>Grown-ups PIN</h3><button class="btn small" data-a="changepin">Change PIN</button></div>
       <div class="panel"><h3>Backup</h3><p class="small muted">Save a copy of everyone's progress as a file, or load one back in. Loading a backup adds to the progress already here.</p><div class="row"><button class="btn small" data-a="backup">Download backup</button><label class="btn small">Load a backup<input type="file" accept=".json,application/json" id="bk" hidden></label></div></div>
       <p class="small muted center">Learning Tutor · ${TT.skills.length} skills · ${TT.PASSAGES.length} reading passages</p>`;
   }
+  function voicePanel(voices) {
+    const v = fam().voice, cfg = St.config(), signed = !!St.sync.user, cloud = v.cloud !== false;
+    const speed = `<div class="field"><label for="vr">Speed</label><select id="vr">${[[0.7, 'Slow'], [0.85, 'A bit slow'], [0.9, 'Normal'], [1.05, 'A bit fast']].map(([r, l]) => `<option value="${r}" ${Number(v.rate) === r ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`;
+    const natural = cfg ? `<label class="switch"><span>Natural voice<br><span class="small muted">A clear, human-sounding British voice that works the same on every device. Needs the internet; the device's own voice is used when offline.${!signed ? ' Sign in on this device to use it.' : ''}</span></span><input type="checkbox" id="vc" ${cloud ? 'checked' : ''}></label>
+      ${cloud ? `<div class="field"><label for="vcv">Natural voice</label><select id="vcv">${TT.CLOUD_VOICES.map(([id, l]) => `<option value="${id}" ${(v.cloudVoice || 'Aoede') === id ? 'selected' : ''}>${l}</option>`).join('')}</select></div>` : ''}
+      ${tts.downAt && Date.now() - tts.downAt < 5 * 60000 ? `<p class="small err">The natural voice couldn't be reached just now (${esc(tts.lastError || 'error')}), so the device voice is being used.</p>` : ''}` : '';
+    const device = tts.dev ? `<div class="field"><label for="vv">${cfg && cloud ? 'Device voice (backup)' : 'Voice'}</label><select id="vv">${voices.map((x) => `<option value="${esc(x.voiceURI)}" ${tts.voice && tts.voice.voiceURI === x.voiceURI ? 'selected' : ''}>${esc(x.name)} (${esc(x.lang)})</option>`).join('') || '<option>Default</option>'}</select></div>` : `<p class="small muted">This device has no voice of its own${cfg ? ', so read-aloud needs the natural voice and the internet' : ', so listening questions are switched off'}.</p>`;
+    return natural + speed + device + (tts.ok ? '<button class="btn small" data-a="voicetest">▶ Test the voice</button>' : '');
+  }
   AFTER.parent = () => {
     const vv = document.getElementById('vv'), vr = document.getElementById('vr'), bk = document.getElementById('bk');
+    const vc = document.getElementById('vc'), vcv = document.getElementById('vcv');
+    if (vc) vc.onchange = () => { fam().voice.cloud = vc.checked; tts.downAt = 0; St.saveFamily(); render(); };
+    if (vcv) vcv.onchange = () => { fam().voice.cloudVoice = vcv.value; St.saveFamily(); A.voicetest(); };
     if (vv) vv.onchange = () => { fam().voice.uri = vv.value; St.saveFamily(); tts.load(); };
     if (vr) vr.onchange = () => { fam().voice.rate = Number(vr.value); St.saveFamily(); };
     if (bk) bk.onchange = async () => { const f = bk.files[0]; if (!f) return; try { St.importJSON(await f.text()); toast('Backup loaded.'); render(); } catch (e) { toast(e.message); } };
   };
-  A.voicetest = () => tts.speak('Hello! I am Pip. Which word do you hear? Ship.');
+  A.voicetest = () => { tts.downAt = 0; tts.speak('Hello! I am Pip. Listen carefully and spell the word: because. I stayed in because it rained.'); };
   A.addchild = () => go('setup', { step: 2 });
   A.changepin = () => { UI.afterPin = () => go('parent', { tab: 'family' }); go('setup', { step: 1 }); };
   A.copylink = () => { const i = document.getElementById('sl'); try { navigator.clipboard.writeText(i.value).then(() => toast('Link copied.')); } catch (e) { i.select(); } };

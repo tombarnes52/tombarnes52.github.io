@@ -7,6 +7,7 @@ This repository is the live site for a family's home tutoring app, served by Git
 - `source/src/`: the app's source. It's plain JS, concatenated in this order: core, engine, maths, phonics, spelling, grammar, reading, reasoning, tests, weekly, store, ui. `index.html` and `styles.css` are templates.
 - `source/build.js`: inlines everything into one `index.html`.
 - `source/firebase.json`: the public Firebase web config (project `learning-tutor-ea454`, Firestore in europe-west2).
+- `source/server/`: the Firebase Cloud Function `speak` (europe-west2), which turns text into MP3 with a Google Chirp 3 HD en-GB voice. Only signed-in users can call it, with daily character caps stored in Firestore `ttsUsage/{day}`. Deploy it from Google Cloud Shell: clone this repo, `cd source/server/functions && npm install && cd .. && firebase deploy --only functions --project learning-tutor-ea454`. The project is on the Blaze plan (needed for Functions and Text-to-Speech) with a budget alert.
 - `source/firestore.rules`: the rules that are live in the console (each family reads and writes only `families/{uid}` and its `kids` subcollection).
 - `source/test/`: tests.
   - `load.js` loads the source in a VM.
@@ -36,6 +37,9 @@ node test/gen.js && node test/sim.js && node test/sync.js && node test/weekly.js
 cd .. && git add -A && git commit -m "..." && git push origin main
 ```
 Pages republishes within a minute or two. Families' progress lives in Firestore and in each device's localStorage (`tutor.v1`), not in this repo, so deploys never touch it.
+
+## Read-aloud
+`tts` in ui.js uses the natural voice through `St.speakCloud` when the device is signed in, and falls back to the device's speechSynthesis voice if it's offline, if the voice can't be reached (it pauses the natural voice for 5 minutes), or if the daily cap is hit. Clips are cached in memory and in Cache Storage (`tts-v1`). The next question's audio is fetched ahead of time. iPad and Kindle only allow sound after a tap, so a silent clip is played on the first tap.
 
 ## Privacy
 Never put children's names, progress, photos or other personal data in this repository: it is public.
