@@ -4,7 +4,7 @@ This repository is the live site for a family's home tutoring app, served by Git
 
 ## Layout
 - `index.html`, `manifest.webmanifest`, `icon-*.png`, `.nojekyll`: the built site that GitHub Pages serves. Don't edit `index.html` by hand; rebuild it.
-- `source/src/`: the app's source. It's plain JS, concatenated in this order: core, engine, maths, phonics, spelling, grammar, reading, reasoning, tests, weekly, store, ui. `index.html` and `styles.css` are templates.
+- `source/src/`: the app's source. It's plain JS, concatenated in this order: core, engine, maths, phonics, spelling, sentences, grammar, reading, reasoning, tests, weekly, store, ui. `index.html` and `styles.css` are templates.
 - `source/build.js`: inlines everything into one `index.html`.
 - `source/firebase.json`: the public Firebase web config (project `learning-tutor-ea454`, Firestore in europe-west2).
 - `source/server/`: the Firebase Cloud Function `speak` (europe-west2), which turns text into MP3 with a Google Chirp 3 HD en-GB voice. Only signed-in users can call it, with daily character caps stored in Firestore `ttsUsage/{day}`. Deploy it from Google Cloud Shell: clone this repo, `cd source/server/functions && npm install && cd .. && firebase deploy --only functions --project learning-tutor-ea454`. The project is on the Blaze plan (needed for Functions and Text-to-Speech) with a budget alert.
@@ -28,6 +28,7 @@ Skills are registered with `TT.skill({id, subj, strand, y, title, gen})` in the 
 - Each attempt is logged to `prog.wa`, which the sync merge combines by id.
 - A word moves through look, cover, write, then choosing the spelling, then spelling it from listening. From Year 2 a new word starts with a "have a go". A word is learnt after two right-first-time spellings from listening.
 - Practice test results go to `prog.tests` with test id `wspell`.
+- Each word is read out as three parts with a pause between them: the word, a sentence, then the word again (`W.sayParts`, `tts.speakParts`). The sentence is the grown-up's own (typed after a colon), else one from `TT.SPELL_SENT` (spelling.js), else one from `TT.SPELL_SENT_MORE` (sentences.js, original writing, about 600 common primary spelling words). Words with no sentence are flagged in the grown-ups panel. This format is for the weekly lists only; the regular Spelling subject is unchanged.
 
 ## Build and deploy
 ```

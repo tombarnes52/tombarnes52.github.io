@@ -14,7 +14,8 @@
   // capitalise the first letter of each line and the school list is almost always lower case.
   const CAPS = new Map();
   for (const k of Object.keys(TT.SPELL_SENT || {})) if (/[A-Z]/.test(k)) CAPS.set(k.toLowerCase(), k);
-  'January February March April May June July August September October November December England Scotland Wales Ireland Britain London'.split(' ').forEach((k) => CAPS.set(k.toLowerCase(), k));
+  // (not March or May: as spelling words those are usually "march" and "may")
+  'January February April June July August September October November December England Scotland Wales Ireland Britain London'.split(' ').forEach((k) => CAPS.set(k.toLowerCase(), k));
 
   const cleanWord = (x) => {
     let w = String(x || '').replace(/[‘’ʼ`]/g, "'").replace(/^[\s\d.)\-•*·]+/, '').replace(/[^A-Za-z'\-]/g, '').replace(/^['\-]+|['\-]+$/g, '');
@@ -43,10 +44,13 @@
     }
     return out;
   };
-  // back into the text box format, for editing
-  W.format = (words) => (words || []).map((x) => (x.s ? `${x.w}: ${x.s}` : x.w)).join('\n');
+  // back into the text box format, for editing; built-in sentences are shown too, so they can be changed
+  W.format = (words) => (words || []).map((x) => { const s = W.sentence(x); return s ? `${x.w}: ${s}` : x.w; }).join('\n');
 
-  W.sentence = (it) => it.s || (TT.SPELL_SENT || {})[it.w] || (TT.SPELL_SENT || {})[String(it.w).toLowerCase()] || '';
+  // the grown-up's own sentence, else one from the app's word lists
+  W.sentence = (it) => it.s || (TT.SPELL_SENT || {})[it.w] || (TT.SPELL_SENT || {})[String(it.w).toLowerCase()] || (TT.SPELL_SENT_MORE || {})[String(it.w).toLowerCase()] || '';
+  // how a word is read out: the word, a sentence with the word in it, then the word again
+  W.sayParts = (it) => { const s = W.sentence(it); return s ? [it.w, s, it.w] : [it.w, it.w]; };
   const reEsc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
   /* attempts: prog.wa = [{ id, t, u, l: list id, w: word, ok: 1 | 0.5 | 0, m: mode }] */
@@ -157,7 +161,7 @@
       mode = ctx.noAudio ? 'look' : 'listen';
     }
     const base = {
-      mode, answer: w, say, hint, spell: true,
+      mode, answer: w, say, sayParts: W.sayParts(it), hint, spell: true,
       prompt: mode === 'look' ? 'Look carefully at this word.' : mode === 'test' ? 'Listen, then write the word.' : 'Listen and spell the word.',
       speak: mode !== 'look', peek: mode === 'look', sub: mode === 'test' ? '' : sub,
     };

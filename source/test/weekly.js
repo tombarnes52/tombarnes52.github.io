@@ -1,6 +1,6 @@
 // Tests for the weekly school spelling lists (weekly.js)
 const assert = require('assert');
-const TT = require('./load')(['core.js', 'engine.js', 'maths.js', 'phonics.js', 'spelling.js', 'grammar.js', 'reading.js', 'reasoning.js', 'tests.js', 'weekly.js']);
+const TT = require('./load')(['core.js', 'engine.js', 'maths.js', 'phonics.js', 'spelling.js', 'sentences.js', 'grammar.js', 'reading.js', 'reasoning.js', 'tests.js', 'weekly.js']);
 const W = TT.weekly, E = TT.engine;
 let fails = 0;
 const t = (name, fn) => { try { fn(); console.log('ok  ', name); } catch (e) { fails++; console.log('FAIL', name, '\n     ', e.message); } };
@@ -21,7 +21,12 @@ t('apostrophes and curly quotes', () => {
   assert.deepStrictEqual(words(W.parse("don’t\ncan't\n'quoted'")), ["don't", "can't", 'quoted']);
 });
 t('limit of 30 words', () => { assert.strictEqual(W.parse(Array.from({ length: 40 }, (_, i) => 'word' + 'abcdefghij'[Math.floor(i / 10)] + 'abcdefghij'[i % 10]).join('\n')).length, 30); });
-t('format round trip', () => { const l = W.parse('because: I stayed in.\nfriend'); assert.deepStrictEqual(plainObj(W.parse(W.format(l))), plainObj(l)); });
+t('format round trip keeps words and the sentences they are read with', () => {
+  const l = W.parse('because: I stayed in because of rain.\nfriend\nzzz'), back = W.parse(W.format(l));
+  assert.deepStrictEqual(words(back), words(l));
+  back.forEach((x, i) => assert.strictEqual(W.sentence(x), W.sentence(l[i])));
+  assert.strictEqual(back[2].s, undefined);
+});
 
 const child = { id: 'c1', name: 'Test', year: 3, settings: { typing: true }, wk: { id: 'L1', set: Date.now(), day: 5, words: W.parse('because\nfriend\npeople\nsaid\nqueue\nwhole') } };
 const prog = E.newProgress();
@@ -85,7 +90,25 @@ t('questions for every mode and word are well formed', () => {
     }
   }
 });
-t('sentence fallback from the built-in list', () => { assert.ok(W.sentence({ w: 'because' }).includes('because')); assert.strictEqual(W.sentence({ w: 'zzz' }), ''); });
+t('sentence fallback from the built-in lists', () => { assert.ok(W.sentence({ w: 'because' }).includes('because')); assert.ok(W.sentence({ w: 'rain' }).includes('rain')); assert.strictEqual(W.sentence({ w: 'zzz' }), ''); assert.strictEqual(W.sentence({ w: 'rain', s: 'Own one with rain.' }), 'Own one with rain.'); });
+t('every sentence in the word bank contains its word, is short, and ends properly', () => {
+  const M = TT.SPELL_SENT_MORE, keys = Object.keys(M);
+  assert(keys.length > 500, 'bank size ' + keys.length);
+  for (const k of keys) {
+    const sent = M[k], re = new RegExp("(^|[^A-Za-z'])" + k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + "($|[^A-Za-z'])", 'i');
+    assert(re.test(sent), `"${k}" not in: ${sent}`);
+    assert(sent.split(' ').length <= 12, 'too long: ' + sent);
+    assert(/[.!?]$/.test(sent), 'no full stop: ' + sent);
+    assert(/^[A-Z]/.test(sent), 'no capital: ' + sent);
+  }
+});
+t('word, sentence, word', () => {
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(W.sayParts({ w: 'rain' }))), ['rain', 'The rain made big puddles.', 'rain']);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(W.sayParts({ w: 'zzz' }))), ['zzz', 'zzz']);
+  const q = W.question(R(1), { w: 'train', l: 'L1' }, 'test', { year: 3, typing: true });
+  assert.strictEqual(q.sayParts.length, 3); assert.strictEqual(q.sayParts[1], 'We went to the seaside on a train.');
+});
+t('may and march stay lower case', () => { assert.deepStrictEqual(words(W.parse('May\nMarch\nJune')), ['may', 'march', 'June']); });
 t('diff marks the tricky letters', () => {
   const show = (g, w) => W.diff(g, w).map((x) => (x.ok ? x.ch : '[' + x.ch + ']')).join('');
   assert(['bec[a]use', 'beca[u]se'].includes(show('becuase', 'because')));

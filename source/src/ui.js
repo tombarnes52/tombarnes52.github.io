@@ -85,13 +85,49 @@
     if (!tts.cloudOn() || !audio) return devSpeak(text);
     clip(text).then((url) => {
       if (my !== tts.seq) return;
-      audio.src = url; audio.playbackRate = Math.max(0.6, Math.min(1.3, rate() / 0.9));
+      audio.onended = null; audio.src = url; audio.playbackRate = Math.max(0.6, Math.min(1.3, rate() / 0.9));
       const p = audio.play(); if (p && p.catch) p.catch(() => { if (my === tts.seq) devSpeak(text); });
     }).catch((e) => { cloudFailed(e); if (my === tts.seq) devSpeak(text); });
   };
+  // say several parts one after another with a pause between (weekly spellings: word … sentence … word)
+  function devSpeakThen(text, done) {
+    if (!tts.dev) return setTimeout(done, 300);
+    try {
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = 'en-GB'; u.rate = rate(); u.pitch = 1.05; if (tts.voice) u.voice = tts.voice;
+      let fired = false; const once = () => { if (!fired) { fired = true; done(); } };
+      u.onend = once; u.onerror = once; setTimeout(once, 1500 + text.length * 120); // some browsers never fire onend
+      speechSynthesis.speak(u);
+    } catch (e) { setTimeout(done, 300); }
+  }
+  tts.speakParts = (parts, gap) => {
+    parts = (parts || []).map((p) => tts.clean(p || '').slice(0, 500)).filter(Boolean);
+    if (!parts.length) return;
+    if (parts.length === 1) return tts.speak(parts[0]);
+    tts.stop();
+    const my = ++tts.seq, pause = gap == null ? 900 : gap;
+    const cloud = tts.cloudOn() && audio, clips = cloud ? parts.map((p) => clip(p)) : null;
+    if (clips) clips.forEach((c) => c.catch(() => {}));
+    let i = 0;
+    const next = () => {
+      if (my !== tts.seq || i >= parts.length) return;
+      const k = i++, text = parts[k];
+      const done = () => { if (my === tts.seq && i < parts.length) setTimeout(next, pause); };
+      if (!clips) return devSpeakThen(text, done);
+      clips[k].then((url) => {
+        if (my !== tts.seq) return;
+        audio.onended = () => { audio.onended = null; done(); };
+        audio.src = url; audio.playbackRate = Math.max(0.6, Math.min(1.3, rate() / 0.9));
+        const p = audio.play(); if (p && p.catch) p.catch(() => { audio.onended = null; if (my === tts.seq) devSpeakThen(text, done); });
+      }).catch((e) => { cloudFailed(e); if (my === tts.seq) devSpeakThen(text, done); });
+    };
+    next();
+  };
+  tts.prefetchParts = (parts) => (parts || []).forEach((p) => tts.prefetch(p));
   // fetch a clip ahead of time (the next question), without playing it
   tts.prefetch = (t) => { if (!t || !tts.cloudOn() || !audio) return; const text = tts.clean(t).slice(0, 500); if (text) clip(text).catch(cloudFailed); };
-  tts.stop = () => { tts.seq++; try { audio && !audio.paused && audio.pause(); } catch (e) {} try { tts.dev && speechSynthesis.cancel(); } catch (e) {} };
+  tts.stop = () => { tts.seq++; try { if (audio) { audio.onended = null; if (!audio.paused) audio.pause(); } } catch (e) {} try { tts.dev && speechSynthesis.cancel(); } catch (e) {} };
   if (tts.dev) { tts.load(); speechSynthesis.onvoiceschanged = tts.load; }
 
   /* ---------------- helpers ---------------- */
@@ -323,7 +359,7 @@
     const ti = document.getElementById('ti');
     if (ti && !s.st.lock) { ti.focus(); ti.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); A.tcheck(); } }; ti.oninput = () => (s.st.v = ti.value); }
   };
-  A.say = () => { const q = curQ(); tts.speak(q.say || plain(q.ph) || q.prompt); };
+  A.say = () => { const q = curQ(); if (UI.ses.kind === 'weekly' && q.sayParts && q.mode !== 'choose') return tts.speakParts(q.sayParts); tts.speak(q.say || plain(q.ph) || q.prompt); };
   const curQ = () => (UI.ses.kind === 'test' ? UI.ses.items[UI.ses.i].q : UI.ses.items[UI.ses.i].q);
 
   // generic answer handling
@@ -437,7 +473,7 @@
       <h2>My words</h2>${tts.ok ? '<p class="small muted">Tap a word to hear it.</p>' : ''}
       <div class="wklist">${sm.words.map((x) => `<button class="wkw ${x.learnt ? 'got' : ''}" data-a="wksay" data-w="${esc(x.w)}"><span>${esc(x.w)}</span><span class="st">${x.learnt ? '⭐' : ''}</span></button>`).join('')}</div></div>`;
   };
-  A.wksay = (el) => { const c = kid(), x = ((c.wk || {}).words || []).find((y) => y.w === el.dataset.w); if (x) tts.speak(`${x.w}. ${W.sentence(x)}`); };
+  A.wksay = (el) => { const c = kid(), x = ((c.wk || {}).words || []).find((y) => y.w === el.dataset.w); if (x) tts.speakParts(W.sayParts(x)); };
   A.wkgo = () => wkStart(false);
   A.wktest = () => wkStart(true);
   function wkStart(mock) {
@@ -445,7 +481,7 @@
     const items = mock ? W.buildTest(c, r) : W.buildPractice(c, pr, r);
     if (!items.length) return toast('No words to practise yet!');
     UI.ses = { id: TT.uid(), kind: 'weekly', mock, items, i: 0, start: now(), stars: 0, correct: 0, answered: 0, tries: 0, st: {}, r, ans: [], ctx: { year: y, typing: !!c.settings.typing, noAudio: !tts.ok, mock } };
-    if (mock) items.forEach((it) => { it.q = W.question(r, it, 'test', UI.ses.ctx); tts.prefetch(it.q.say); });
+    if (mock) items.forEach((it) => { it.q = W.question(r, it, 'test', UI.ses.ctx); tts.prefetchParts(it.q.sayParts); });
     go('wplay');
   }
   VIEWS.wplay = () => {
@@ -462,8 +498,8 @@
   };
   AFTER.wplay = () => {
     const s = UI.ses, q = s.items[s.i].q, st = s.st;
-    if (!st.spoken) { st.spoken = true; if (tts.ok) tts.speak(q.peek ? q.answer : q.say); }
-    const nx = s.items[s.i + 1]; if (nx) tts.prefetch(nx.q ? (nx.q.peek ? nx.q.answer : nx.q.say) : `${nx.w}. ${W.sentence(nx) ? W.sentence(nx) + ' ' : ''}${nx.w}.`);
+    if (!st.spoken) { st.spoken = true; if (tts.ok) { if (q.peek) tts.speak(q.answer); else if (q.mode === 'choose') tts.speak(q.say); else tts.speakParts(q.sayParts || [q.say]); } }
+    const nx = s.items[s.i + 1]; if (nx) tts.prefetchParts(nx.q ? (nx.q.peek ? [nx.q.answer] : nx.q.sayParts || [nx.q.say]) : W.sayParts(nx));
     const ti = document.getElementById('ti');
     if (ti && !st.lock) { ti.focus(); ti.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); A.tcheck(); } }; ti.oninput = () => (st.v = ti.value); }
   };
@@ -498,7 +534,7 @@
       st.fb = { k: 'hint', h: `<b class="fbh">Nearly! Try again.</b>${esc(q.hint || '')}` };
       render();
       const card = document.querySelector('.qcard'); card && card.classList.add('shake');
-      if (tts.ok && q.mode !== 'choose') tts.speak('Nearly. Try again. ' + it.w);
+      if (tts.ok && q.mode !== 'choose') tts.speakParts(['Nearly! Try again.'].concat(q.sayParts || [it.w]), 600);
       return;
     }
     W.log(pr, it, 0, q.mode); s.answered++; St.saveProg(c.id);
@@ -738,7 +774,7 @@
       const keep = editing && L && mode === 'edit';
       const day = L ? L.day : 5;
       return `<div class="panel"><h3>${keep ? 'Edit this week\'s spellings' : L ? 'New week\'s spellings' : 'Weekly spellings from school'}</h3>
-        <p class="small muted">Type or paste the words, one per line (commas are fine too). ${esc(c.name)} gets a "This week's spellings" button with practice and a practice test. Sentences come from the app's word list when it has one; to give your own, put it after a colon, for example <i>because: I stayed in because it rained.</i></p>
+        <p class="small muted">Type or paste the words, one per line (commas are fine too). ${esc(c.name)} gets a "This week's spellings" button with practice and a practice test. Each word is read out as the word, a short sentence, then the word again. Most words already have a sentence; to use your own, put it after a colon, for example <i>because: I stayed in because it rained.</i></p>
         <div class="field"><label for="wkt">Words for ${esc(c.name)}</label><textarea id="wkt" rows="8" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="because&#10;friend&#10;people">${keep ? esc(W.format(L.words)) : ''}</textarea></div>
         <div class="field"><label for="wkd">Test day</label><select id="wkd">${W.DAYS.map((d, i) => `<option value="${i}" ${day === i ? 'selected' : ''}>${i ? d : 'No set day'}</option>`).join('')}</select></div>
         <p class="err" id="wkerr"></p>
@@ -748,8 +784,9 @@
     const sm = W.summary(pr, L), when = W.whenText(L, now()), old = (c.wkOld || []).slice(0, 4);
     return `<div class="panel"><div class="row"><h3 style="margin:0">Weekly spellings</h3><div class="spacer"></div><button class="btn small" data-a="wkedit" data-c="${c.id}" data-m="edit">Edit</button><button class="btn small blue" data-a="wkedit" data-c="${c.id}" data-m="new">New week's words</button></div>
       <p class="small muted">Set on ${fmtDate(L.set)}${when ? ' · ' + when.replace(/^Test/, 'test') : ''} · <b>${sm.learnt} of ${sm.total} learnt</b>${sm.last ? ` · last practice test <b>${sm.last.score}/${sm.last.max}</b>` : ''}</p>
-      <div class="wkgrid">${sm.words.map((x) => `<div class="wkg ${x.learnt ? 'got' : x.n ? 'mid' : ''}"><b>${esc(x.w)}</b><span class="small muted">${x.learnt ? 'Learnt ✓' : x.n ? `${x.first} of ${x.n} right first time` : 'Not tried yet'}</span></div>`).join('')}</div>
-      <p class="small muted">A word counts as learnt once it has been spelt right first time, from listening only, twice in a row.</p>
+      <div class="wkgrid">${sm.words.map((x) => { const sn = W.sentence(L.words.find((y) => y.w === x.w) || x); return `<div class="wkg ${x.learnt ? 'got' : x.n ? 'mid' : ''}"><b>${esc(x.w)}</b><span class="small muted">${x.learnt ? 'Learnt ✓' : x.n ? `${x.first} of ${x.n} right first time` : 'Not tried yet'}</span><span class="snt ${sn ? '' : 'nos'}">${sn ? esc(sn) : 'No sentence yet'}</span></div>`; }).join('')}</div>
+      ${(() => { const miss = L.words.filter((x) => !W.sentence(x)); return miss.length ? `<p class="small err">${miss.length === 1 ? 'One word has' : miss.length + ' words have'} no sentence, so ${miss.length === 1 ? 'it is' : 'they are'} read out as just the word twice: ${miss.map((x) => esc(x.w)).join(', ')}. Press <b>Edit</b> and add one after a colon, e.g. <i>${esc(miss[0].w)}: a short sentence with ${esc(miss[0].w)} in it.</i></p>` : ''; })()}
+      <p class="small muted">Each word is read out as: the word, a short sentence using it, then the word again. A word counts as learnt once it has been spelt right first time, from listening only, twice in a row.</p>
       ${sm.tests.length ? `<h4>Practice tests</h4><ul class="list">${sm.tests.slice(-5).reverse().map((t) => `<li><b>${t.score}/${t.max}</b> <span class="muted">· ${fmtDate(t.t)}${(t.words || []).some((w) => !w[1]) ? ` · missed: ${(t.words || []).filter((w) => !w[1]).map((w) => `${esc(w[0])}${w[2] ? ` (wrote "${esc(w[2])}")` : ''}`).join(', ')}` : ''}</span></li>`).join('')}</ul>` : ''}
       ${old.length ? `<h4>Earlier weeks</h4><ul class="list">${old.map((o) => { const os = W.summary(pr, o), tricky = os.words.filter((x) => !x.learnt).map((x) => esc(x.w)); return `<li>${fmtDate(o.set)}: ${os.learnt} of ${os.total} learnt${os.best ? ` · best practice test ${os.best.score}/${os.best.max}` : ''}${tricky.length ? ` <span class="muted">· not learnt yet: ${tricky.slice(0, 8).join(', ')}${tricky.length > 8 ? '…' : ''}</span>` : ''}</li>`; }).join('')}</ul>` : ''}</div>`;
   }
@@ -761,7 +798,8 @@
     if (c.wk && UI.p.wkEdit === c.id && UI.p.wkMode === 'edit') { c.wk.words = words; c.wk.day = day; }
     else { if (c.wk) c.wkOld = [c.wk].concat(c.wkOld || []).slice(0, 10); c.wk = { id: TT.uid(), set: now(), words, day }; }
     St.saveChild(c); UI.p.wkEdit = null;
-    toast(`Saved ${words.length} word${words.length === 1 ? '' : 's'} for ${c.name}.`); render();
+    const miss = words.filter((x) => !W.sentence(x)).length;
+    toast(`Saved ${words.length} word${words.length === 1 ? '' : 's'} for ${c.name}.${miss ? ` ${miss} need${miss === 1 ? 's' : ''} a sentence.` : ''}`, miss ? 4000 : 2600); render();
   };
   A.skilltoggle = (el) => { const pr = St.prog(el.dataset.c), k = el.dataset.k, r = pr.sk[k]; if (E.isM(r)) { r.s = 'L'; r.h = []; r.pl = false; } else { pr.sk[k] = Object.assign(r || { n: 0, h: [], ss: 0, ok: 0 }, { s: 'M', pl: true, m: now(), rv: 0, due: now() + 3 * 864e5, t: now() }); } St.saveProg(el.dataset.c); const open = [...document.querySelectorAll('details.subj')].map((d) => d.open); render(); document.querySelectorAll('details.subj').forEach((d, i) => (d.open = open[i])); };
   A.csettings = (el) => go('csettings', { id: el.dataset.c });
