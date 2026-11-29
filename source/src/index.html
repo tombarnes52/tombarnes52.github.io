@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f3a93">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Tutor">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Learning Tutor</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-512.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Andika:wght@400;700&family=Fredoka:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+/*CSS*/
+</style>
+<script>
+/* ===== Family sync settings =====
+   Paste your Firebase web app settings between the braces below, for example:
+   window.TUTOR_FIREBASE = { apiKey: "...", authDomain: "...", projectId: "...", appId: "..." };
+   Leave it as null to use the app on one device without syncing. */
+window.TUTOR_FIREBASE = /*FIREBASE*/null;
+</script>
+</head>
+<body>
+<div id="app" aria-live="polite"></div>
+<noscript><p style="padding:20px;font:18px sans-serif">This app needs JavaScript switched on.</p></noscript>
+<script>
+/*JS*/
+</script>
+<script>
+{
+  try { TT.ui.boot(); }
+  catch (e) {
+    console.error(e);
+    document.getElementById('app').innerHTML = '<div style="padding:24px;font:18px sans-serif"><h2>Something went wrong</h2><p>Please reload the page. If it keeps happening, tell a grown-up.</p><pre style="white-space:pre-wrap;font-size:13px">' + String(e && e.message).replace(/</g, '&lt;') + '</pre></div>';
+  }
+}
+</script>
+</body>
+</html>

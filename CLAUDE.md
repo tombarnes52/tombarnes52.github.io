@@ -1,0 +1,34 @@
+# Learning Tutor: notes for Claude
+
+This repository is the live site for a family's home tutoring app, served by GitHub Pages at https://tombarnes52.github.io.
+
+## Layout
+- `index.html`, `manifest.webmanifest`, `icon-*.png`, `.nojekyll`: the built site that GitHub Pages serves. Don't edit `index.html` by hand; rebuild it.
+- `source/src/`: the app's source. It's plain JS, concatenated in this order: core, engine, maths, phonics, spelling, grammar, reading, reasoning, tests, store, ui. `index.html` and `styles.css` are templates.
+- `source/build.js`: inlines everything into one `index.html`.
+- `source/firebase.json`: the public Firebase web config (project `learning-tutor-ea454`, Firestore in europe-west2).
+- `source/firestore.rules`: the rules that are live in the console (each family reads and writes only `families/{uid}` and its `kids` subcollection).
+- `source/test/`: tests.
+  - `load.js` loads the source in a VM.
+  - `gen.js` exercises every question generator (env `N`, `ONLY`).
+  - `sim.js` simulates three children through the levelling.
+  - `sync.js` tests the merge logic.
+  - `ui.js` uses Playwright.
+
+## Adding content
+Skills are registered with `TT.skill({id, subj, strand, y, title, gen})` in the subject files.
+- Keep ids stable: progress is stored against them.
+- Add new skills at the right year `y` within an existing strand, so levelling picks them up automatically.
+- Reading passages live in `TT.PASSAGES` (reading.js) and must be original writing.
+
+## Build and deploy
+```
+cd source
+FIREBASE_JSON="$(cat firebase.json)" OUT=.. node build.js
+node test/gen.js && node test/sim.js && node test/sync.js
+cd .. && git add -A && git commit -m "..." && git push origin main
+```
+Pages republishes within a minute or two. Families' progress lives in Firestore and in each device's localStorage (`tutor.v1`), not in this repo, so deploys never touch it.
+
+## Privacy
+Never put children's names, progress, photos or other personal data in this repository: it is public.

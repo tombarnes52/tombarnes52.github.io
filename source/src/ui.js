@@ -1,0 +1,652 @@
+/* ui.js — screens and interaction */
+(function () {
+  const TT = window.TT, E = TT.engine, St = TT.store, esc = TT.esc;
+  const app = document.getElementById('app');
+  const UI = (TT.ui = { view: 'boot', p: {} });
+  const AVATARS = ['🦊', '🐼', '🐯', '🐸', '🐨', '🦁', '🐙', '🦄', '🐧', '🐢', '🐰', '🐶', '🦉', '🐳'];
+  const COL = { maths: 'var(--c-maths)', phonics: 'var(--c-phonics)', spelling: 'var(--c-spelling)', grammar: 'var(--c-grammar)', reading: 'var(--c-reading)', reasoning: 'var(--c-reasoning)' };
+  const ICON = { maths: '1+2', phonics: 'sh', spelling: 'abc', grammar: '?!', reading: 'Aa', reasoning: '◆▲' };
+  const now = () => Date.now();
+  const fam = () => St.data.family;
+  const kid = () => St.child(UI.childId);
+  const prog = () => St.prog(UI.childId);
+  const plain = (h) => String(h || '').replace(/<span class="frac"><span>([^<]*)<\/span><span>([^<]*)<\/span><\/span>/g, ' $1/$2 ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').replace(/ ([?.,])/g, '$1').trim();
+
+  /* ---------------- read-aloud ---------------- */
+  const tts = (TT.tts = { ok: typeof window.speechSynthesis !== 'undefined' && typeof window.SpeechSynthesisUtterance !== 'undefined', voice: null, voices: [] });
+  tts.load = () => {
+    if (!tts.ok) return;
+    tts.voices = speechSynthesis.getVoices().filter((v) => /^en/i.test(v.lang));
+    const want = St.data && fam().voice && fam().voice.uri;
+    tts.voice = tts.voices.find((v) => v.voiceURI === want) || tts.voices.find((v) => /en-GB/i.test(v.lang) && /female|serena|kate|martha|libby|sonia|google uk english female/i.test(v.name)) || tts.voices.find((v) => /en-GB/i.test(v.lang)) || tts.voices[0] || null;
+  };
+  tts.clean = (t) => String(t).replace(/□|▢/g, ' box ').replace(/_{2,}/g, ' blank ').replace(/×/g, ' times ').replace(/÷/g, ' divided by ').replace(/−/g, ' minus ').replace(/ = /g, ' equals ').replace(/ \+ /g, ' plus ').replace(/£(\d+)\.(\d\d)/g, '£$1 $2').replace(/(\d)\s?cm²/g, '$1 square centimetres').replace(/°C/g, ' degrees').replace(/°/g, ' degrees').replace(/\bY(\d)\b/g, 'Year $1');
+  tts.speak = (t) => {
+    if (!tts.ok || !t) return;
+    try {
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(tts.clean(t));
+      u.lang = 'en-GB'; u.rate = (St.data && fam().voice && fam().voice.rate) || 0.9; u.pitch = 1.05;
+      if (tts.voice) u.voice = tts.voice;
+      speechSynthesis.speak(u);
+    } catch (e) {}
+  };
+  tts.stop = () => { try { tts.ok && speechSynthesis.cancel(); } catch (e) {} };
+  if (tts.ok) { tts.load(); speechSynthesis.onvoiceschanged = tts.load; }
+  tts.usable = () => tts.ok && (tts.voices.length > 0 || !speechSynthesis.getVoices);
+
+  /* ---------------- helpers ---------------- */
+  const toast = (msg, ms) => { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), ms || 2600); };
+  const starPop = (s) => { const d = document.createElement('div'); d.className = 'starpop'; d.textContent = s || '⭐'; document.body.appendChild(d); setTimeout(() => d.remove(), 1000); };
+  const confetti = () => { const box = document.createElement('div'); box.className = 'confetti'; const cs = ['#ffc93c', '#ff6b5a', '#2f6fed', '#12a150', '#7c4ddb']; for (let i = 0; i < 40; i++) { const x = document.createElement('i'); x.style.left = Math.random() * 100 + 'vw'; x.style.background = cs[i % cs.length]; x.style.animationDelay = Math.random() * 0.8 + 's'; box.appendChild(x); } document.body.appendChild(box); setTimeout(() => box.remove(), 3600); };
+  const top = (left, title, right) => `<header class="top"><div class="in">${left || ''}<div class="title">${title || ''}</div><div class="spacer"></div>${right || ''}</div></header>`;
+  const back = (act) => `<button class="iconbtn" data-a="${act || 'home'}" aria-label="Back">←</button>`;
+  const syncDot = () => (St.config() ? `<span class="chip small" title="Sync"><span class="syncdot ${St.sync.status}"></span>${St.sync.status === 'synced' ? 'Synced' : St.sync.status === 'syncing' || St.sync.status === 'loading' ? 'Syncing' : St.sync.status === 'offline' ? 'Offline' : St.sync.status === 'error' ? 'Sync problem' : ''}</span>` : '');
+  const pct = (a, b) => (b ? Math.round((100 * a) / b) : 0);
+  const fmtDate = (t) => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  const minutes = (ms) => Math.max(1, Math.round(ms / 60000));
+  function go(view, p) { tts.stop(); UI.view = view; UI.p = p || {}; render(); window.scrollTo(0, 0); }
+  UI.go = go;
+  function render() {
+    const v = VIEWS[UI.view] || VIEWS.profiles;
+    app.innerHTML = v();
+    const after = AFTER[UI.view]; if (after) after();
+  }
+  UI.render = render;
+
+  /* ---------------- views ---------------- */
+  const VIEWS = {}, AFTER = {}, A = {};
+
+  VIEWS.boot = () => `<div class="wrap center" style="padding-top:20vh">${TT.S.pip()}<h2>Loading…</h2></div>`;
+
+  VIEWS.signin = () => {
+    const p = UI.p, mode = p.mode || 'in';
+    return `${top('', 'Learning Tutor')}<div class="wrap"><div class="signin">
+      <div class="center">${TT.S.pip()}</div>
+      <h1 class="center">${mode === 'up' ? 'Create your family account' : mode === 'reset' ? 'Reset your password' : 'Family sign in'}</h1>
+      <p class="muted center">${mode === 'up' ? 'One account for the whole family. Use it on every device so progress stays in sync.' : mode === 'reset' ? 'We will email you a link to choose a new password.' : 'Sign in once on each device. It will stay signed in.'}</p>
+      <form id="sf">
+        <div class="field"><label for="em">Email</label><input id="em" type="email" autocomplete="username" required value="${esc(p.email || '')}"></div>
+        ${mode !== 'reset' ? `<div class="field"><label for="pw">Password</label><input id="pw" type="password" autocomplete="${mode === 'up' ? 'new-password' : 'current-password'}" minlength="6" required></div>` : ''}
+        <p class="err" id="err">${esc(p.err || '')}</p>
+        <button class="btn primary big" type="submit">${mode === 'up' ? 'Create account' : mode === 'reset' ? 'Send reset email' : 'Sign in'}</button>
+      </form>
+      <div class="row" style="justify-content:center;margin-top:12px">
+        ${mode !== 'in' ? '<button class="link" data-a="signmode" data-m="in">I already have an account</button>' : '<button class="link" data-a="signmode" data-m="up">Create a family account</button><button class="link" data-a="signmode" data-m="reset">Forgot password?</button>'}
+      </div>
+      <p class="center small muted" style="margin-top:22px">${St.sync.status === 'error' ? esc(St.sync.error) + '<br>' : ''}<button class="link" data-a="localmode">Use on this device only, without syncing</button></p>
+    </div></div>`;
+  };
+  AFTER.signin = () => {
+    const f = document.getElementById('sf');
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const mode = UI.p.mode || 'in', em = f.querySelector('#em').value.trim(), pw = (f.querySelector('#pw') || {}).value;
+      const err = f.querySelector('#err'); err.textContent = 'Please wait…';
+      const res = mode === 'up' ? await St.signUp(em, pw) : mode === 'reset' ? await St.resetPw(em) : await St.signIn(em, pw);
+      if (res) { err.textContent = res; return; }
+      if (mode === 'reset') { UI.p = { mode: 'in', email: em, err: 'Check your email for a reset link.' }; render(); }
+    };
+  };
+  A.signmode = (el) => { UI.p = { mode: el.dataset.m, email: (document.getElementById('em') || {}).value }; render(); };
+  A.localmode = () => { try { sessionStorage.setItem('tutor.local', '1'); } catch (e) {} UI.localOnly = true; start(); };
+
+  /* setup */
+  VIEWS.setup = () => {
+    const p = UI.p, step = p.step || 1;
+    if (step === 1) return `${top('', fam().pin && UI.afterPin ? 'Change PIN' : 'Welcome')}<div class="wrap"><div class="hero">${TT.S.pip('happy')}<div class="speech">${UI.afterPin ? 'Choose a new PIN for the grown-ups area.' : "Hello! I'm Pip. Let's set things up for your family. It takes about two minutes."}</div></div>
+      <div class="panel"><h3>${p.confirm ? 'Type the PIN again to check' : 'Choose a grown-ups PIN'}</h3><p class="muted">The PIN keeps the grown-ups area (progress, settings and marking) away from little fingers. Pick 4 numbers you'll remember.</p>
+      <div class="pinpad">${pinDots(p.confirm ? p.pin2 || '' : p.pin1 || '')}${pinKeys('setpin')}</div></div></div>`;
+    if (step === 2) return `${top('', 'Add your children')}<div class="wrap">
+      <div class="panel"><h3>Who is learning?</h3>${(fam().children || []).map((c) => `<div class="row" style="padding:6px 0"><span style="font-size:34px">${c.avatar}</span><b>${esc(c.name)}</b><span class="pill">${TT.yearName(c.year)}</span></div>`).join('') || '<p class="muted">No one yet.</p>'}</div>
+      ${childForm(p)}
+      ${(fam().children || []).length ? '<button class="btn primary big" data-a="setupdone">All done, let\'s go!</button>' : ''}</div>`;
+    return '';
+  };
+  const childForm = (p, c) => `<form class="panel" id="cf"><h3>${c ? 'Edit ' + esc(c.name) : 'Add a child'}</h3>
+    <div class="field"><label for="cn">First name or nickname</label><input id="cn" maxlength="20" required value="${esc(c ? c.name : '')}" autocomplete="off"></div>
+    <div class="field"><label for="cy">School year now</label><select id="cy">${[0, 1, 2, 3, 4, 5, 6].map((y) => `<option value="${y}" ${(c ? TT.childYear(c) : p.year != null ? p.year : 1) === y ? 'selected' : ''}>${TT.yearName(y)}</option>`).join('')}</select><span class="small muted">They move up automatically every 1 September.</span></div>
+    <div class="field"><label>Picture</label><div class="avatars">${AVATARS.map((a) => `<button type="button" data-a="pickav" data-v="${a}" class="${(p.av || (c && c.avatar) || '🦊') === a ? 'on' : ''}">${a}</button>`).join('')}</div></div>
+    <button class="btn blue" type="submit">${c ? 'Save' : 'Add child'}</button></form>`;
+  AFTER.setup = () => {
+    const f = document.getElementById('cf');
+    if (f) f.onsubmit = (e) => { e.preventDefault(); const name = f.querySelector('#cn').value.trim(); if (!name) return; St.addChild({ name, year: Number(f.querySelector('#cy').value), avatar: UI.p.av || '🦊' }); UI.p = { step: 2 }; render(); };
+  };
+  A.pickav = (el) => { UI.p.av = el.dataset.v; el.parentNode.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === el)); };
+  A.setupdone = () => go('profiles');
+  const pinDots = (v) => `<div class="pindots">${[0, 1, 2, 3].map((i) => `<i class="${i < v.length ? 'on' : ''}"></i>`).join('')}</div>`;
+  const pinKeys = (act) => `<div class="keypad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => `<button class="k" data-a="${act}" data-v="${n}">${n}</button>`).join('')}<button class="k" data-a="${act}" data-v="del" aria-label="Delete">⌫</button><button class="k" data-a="${act}" data-v="0">0</button><button class="k" data-a="${act}" data-v="clr" aria-label="Clear">✕</button></div>`;
+  A.setpin = (el) => {
+    const p = UI.p, v = el.dataset.v, key = p.confirm ? 'pin2' : 'pin1';
+    let cur = p[key] || '';
+    if (v === 'del') cur = cur.slice(0, -1); else if (v === 'clr') cur = ''; else if (cur.length < 4) cur += v;
+    p[key] = cur;
+    if (cur.length === 4 && !p.confirm) { p.confirm = true; p.pin2 = ''; }
+    else if (cur.length === 4 && p.confirm) {
+      if (p.pin2 === p.pin1) {
+        fam().pin = p.pin1; St.saveFamily();
+        if (UI.afterPin) { const f = UI.afterPin; UI.afterPin = null; toast('PIN saved.'); return f(); }
+        UI.p = { step: 2 };
+      } else { toast("Those didn't match. Let's try again."); UI.p = { step: 1 }; }
+    }
+    render();
+  };
+  /* PIN gate */
+  VIEWS.pin = () => `${top(back(UI.p.back || 'profiles'), 'Grown-ups only')}<div class="wrap"><div class="panel" style="margin-top:24px"><h2 class="center">Enter the PIN</h2>${pinDots(UI.p.v || '')}${pinKeys('pinkey')}<p class="center" style="margin-top:14px"><button class="link" data-a="forgotpin">Forgot the PIN?</button></p></div></div>`;
+  const askPin = (then, backTo) => { if (!fam().pin || (UI.unlockedAt && now() - UI.unlockedAt < 10 * 60000)) return then(); UI.pinThen = then; go('pin', { back: backTo || 'profiles', v: '' }); };
+  A.pinkey = (el) => {
+    const v = el.dataset.v; let cur = UI.p.v || '';
+    if (v === 'del') cur = cur.slice(0, -1); else if (v === 'clr') cur = ''; else if (cur.length < 4) cur += v;
+    UI.p.v = cur;
+    if (cur.length === 4) { if (cur === fam().pin) { UI.unlockedAt = now(); const f = UI.pinThen; UI.pinThen = null; return f ? f() : go('parent'); } toast('That is not the right PIN.'); UI.p.v = ''; }
+    render();
+  };
+  A.forgotpin = () => go('forgotpin');
+  VIEWS.forgotpin = () => `${top(back('profiles'), 'Reset the PIN')}<div class="wrap"><form class="panel" id="fp" style="margin-top:20px"><h3>Grown-up check</h3>
+    ${St.sync.user ? `<p>Type the family account email to reset the PIN.</p><div class="field"><label for="fpv">Family email</label><input id="fpv" type="email" autocomplete="off"></div>` : '<p>To reset the PIN, type the answer to this sum: <b>23 × 17</b></p><div class="field"><label for="fpv">Answer</label><input id="fpv" inputmode="numeric" autocomplete="off"></div>'}
+    <button class="btn blue" type="submit">Reset PIN</button><p class="err" id="fperr"></p></form></div>`;
+  AFTER.forgotpin = () => { const f = document.getElementById('fp'); f.onsubmit = (e) => { e.preventDefault(); const v = f.querySelector('#fpv').value.trim().toLowerCase(); const ok = St.sync.user ? v === String(St.sync.user.email).toLowerCase() : v === '391'; if (!ok) { f.querySelector('#fperr').textContent = 'That is not right.'; return; } fam().pin = ''; St.saveFamily(); UI.afterPin = () => go('parent'); go('setup', { step: 1 }); }; };
+
+  /* profiles */
+  VIEWS.profiles = () => {
+    const kids = fam().children;
+    return `${top('', 'Learning Tutor', syncDot() + `<button class="iconbtn" data-a="parent" aria-label="Grown-ups">⚙︎</button>`)}<div class="wrap">
+      <div class="hero">${TT.S.pip('happy')}<div class="speech">${greet()} Who is learning today?</div></div>
+      <div class="profiles">${kids.map((c) => `<button class="profile" data-a="pick" data-id="${c.id}"><span class="av">${c.avatar}</span><span class="nm">${esc(c.name)}</span><br><span class="yr">${TT.yearName(TT.childYear(c))}</span></button>`).join('')}</div>
+      <p class="center"><button class="btn ghost" data-a="parent">Grown-ups</button></p>
+      ${St.sync.status === 'error' ? `<div class="banner">${esc(St.sync.error)}</div>` : ''}</div>`;
+  };
+  const greet = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning!' : h < 18 ? 'Good afternoon!' : 'Good evening!'; };
+  A.pick = (el) => { UI.childId = el.dataset.id; UI.unlockedAt = 0; go('home'); };
+  A.parent = () => askPin(() => go('parent', { tab: (fam().children[0] || {}).id || 'family' }));
+
+  /* child home */
+  VIEWS.home = () => {
+    const c = kid(); if (!c) return VIEWS.profiles();
+    const pr = prog(), y = TT.childYear(c), stars = E.stars(pr), streak = E.streak(pr), subs = E.enabledSubjects(c);
+    const todayN = pr.sessions.filter((s) => s.d === E.dayKey(now())).length;
+    const tiles = subs.map((s) => {
+      const lv = E.subjectLevel(pr, s, y), stt = E.subjectStats(pr, s);
+      const upto = TT.skills.filter((k) => k.subj === s && k.y <= y + 1), m = upto.filter((k) => E.isM(pr.sk[k.id])).length;
+      const placed = E.strandsCached(s).every((st) => pr.plS[s + '|' + st.name]);
+      return `<button class="tile" style="background:${COL[s]}" data-a="practise" data-s="${s}"><span class="ic">${ICON[s]}</span><span><span class="nm">${TT.subjectById[s].short}</span><br><span class="lv">${placed && lv != null ? (lv > 6 ? 'All done!' : 'Working at ' + TT.yearName(lv)) : 'Find your level'}</span><span class="bar"><i style="width:${pct(m, upto.length)}%"></i></span></span></button>`;
+    }).join('');
+    const tests = TT.testsFor(c);
+    return `${top(back('profiles'), `${c.avatar} ${esc(c.name)}`, `<span class="chip">⭐ ${stars}</span>`)}<div class="wrap">
+      <div class="hero">${TT.S.pip(todayN ? 'happy' : '')}<div class="speech">${todayN ? `Brilliant, ${esc(c.name)}! You've done ${todayN} today. Want to do another?` : streak > 1 ? `${streak} days in a row! Let's keep it going.` : `Hi ${esc(c.name)}! Ready to learn something new?`}</div></div>
+      <button class="btn primary big" data-a="practise">▶ Start today's practice</button>
+      <div class="statrow"><span class="stat">⭐ <b>${stars}</b> stars</span><span class="stat">🔥 <b>${streak}</b> day streak</span><span class="stat">🎁 <b>${Math.floor(stars / E.STICKER_EVERY)}</b> stickers</span></div>
+      <h2>Pick a subject</h2><div class="tiles">${tiles}
+      ${tests.length ? `<button class="tile" style="background:var(--c-tests)" data-a="tests"><span class="ic">✎</span><span><span class="nm">Practice tests</span><br><span class="lv">${tests.length} available</span></span></button>` : ''}
+      <button class="tile" style="background:var(--c-stickers)" data-a="stickers"><span class="ic">★</span><span><span class="nm">Sticker book</span><br><span class="lv">${E.STICKER_EVERY - (stars % E.STICKER_EVERY)} stars to the next one</span></span></button></div>
+      ${!tts.ok ? '<div class="banner">Read-aloud is not available in this browser, so listening questions are switched off.</div>' : ''}</div>`;
+  };
+  A.home = () => go('home');
+  A.profiles = () => go('profiles');
+
+  /* stickers */
+  VIEWS.stickers = () => { const st = E.stars(prog()), got = Math.floor(st / E.STICKER_EVERY); return `${top(back(), 'Sticker book')}<div class="wrap"><p class="muted" style="margin-top:16px">You get a new sticker every ${E.STICKER_EVERY} stars. You have ${st} stars.</p><div class="stickers">${E.STICKERS.map((s, i) => `<div class="stk ${i < got ? 'got' : 'locked'}">${i < got ? s : '?'}</div>`).join('')}</div></div>`; };
+  A.stickers = () => go('stickers');
+
+  /* ---------------- practice session ---------------- */
+  A.practise = (el) => startSession(el && el.dataset.s);
+  function startSession(subj) {
+    const c = kid(), pr = prog();
+    const noAudio = !tts.ok;
+    const r = TT.R(), ctx = { noAudio, typing: !!c.settings.typing };
+    const s = E.buildSession(c, pr, { subj, r, ctx });
+    St.saveProg(c.id);
+    if (!s.items.length) { toast('Nothing to practise here yet!'); return; }
+    const y = TT.childYear(c);
+    UI.ses = { id: TT.uid(), kind: 'practice', subj: subj || 'mixed', items: s.items, i: 0, start: now(), stars: 0, correct: 0, answered: 0, levelUps: [], jumps: [], log: [], tries: 0, st: {}, r, ctx: Object.assign({ year: y, child: c }, ctx), allow: (c.settings.autoRead ? 3 : 0) + (y <= 1 ? 2 : 0), placing: s.items.some((x) => x.mode === 'place'), checking: s.items.some((x) => x.mode === 'check') };
+    go('play');
+  }
+  const qTag = (it) => {
+    const sk = TT.skillById[it.skillId], s = sk.subj;
+    const lab = it.mode === 'place' ? 'Finding your level' : it.mode === 'check' ? 'Check-in: a harder one' : it.mode === 'review' ? 'Remember this?' : it.mode === 'stretch' ? 'Challenge!' : it.mode === 'scaffold' ? 'Warm-up' : TT.subjectById[s].short;
+    return `<span class="qtag" style="background:${COL[s]}">${lab}</span>`;
+  };
+  function qBody(q, withPassage) {
+    let h = '';
+    if (q.passage && withPassage) h += `<div class="passage ${q.passage.kind === 'poem' ? 'poem' : ''}"><h3>${esc(q.passage.title)}</h3><div class="kind">${esc(q.passage.kind)}</div>${q.passage.text.split('\n').map((l) => `<p>${esc(l)}</p>`).join('')}</div>`;
+    const sayBtn = tts.ok ? `<button class="say" data-a="say" aria-label="Read it to me">🔊</button>` : '';
+    let pr = q.ph || esc(q.prompt || '');
+    if (!q.ph && q.big && q.prompt) { const b = String(q.big); if (q.prompt.trim() === b.trim()) pr = q.type === 'number' ? 'What number goes in the box?' : 'Look carefully.'; else if (q.prompt.includes(b)) pr = esc(q.prompt.replace(b, '').replace(/\s+([?.:])/g, '$1').trim()); }
+    h += `<div class="qprompt">${sayBtn}<div>${pr}</div></div>`;
+    if (q.sub) h += `<div class="qsub">${esc(q.sub)}</div>`;
+    if (q.big != null && q.big !== '') h += `<div class="qbig ${q.bigCls || ''}">${esc(q.big)}</div>`;
+    if (q.vis) h += `<div class="qvis">${q.vis}</div>`;
+    return h;
+  }
+  function answerArea(q, state) {
+    const S = state || {};
+    if (q.type === 'choice') {
+      const cls = (q.cls || '') + (q.options.length === 3 ? ' n3' : q.options.length >= 5 ? ' n5' : '');
+      return `<div class="opts ${cls}">${q.options.map((o, i) => `<button class="opt ${S.sel === o.k ? 'sel' : ''} ${S.wrong && S.wrong.includes(o.k) ? 'wrong' : ''} ${S.reveal && o.k === q.answer ? 'right' : ''}" data-a="choose" data-k="${o.k}" ${S.lock || (S.wrong && S.wrong.includes(o.k)) ? 'disabled' : ''} aria-label="Option ${i + 1}">${o.h || esc(o.t)}</button>`).join('')}</div>`;
+    }
+    if (q.type === 'number') {
+      const v = S.v || '';
+      const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', q.decimal ? '.' : q.neg ? '−' : '', '0', '⌫'];
+      return `<div class="answerbox">${q.prefix ? `<span>${esc(q.prefix)}</span>` : ''}<span id="nv">${v ? esc(v) : '<span class="ph">?</span>'}</span>${q.unit ? `<span class="muted" style="font-size:26px">${esc(q.unit)}</span>` : ''}</div>
+        <div class="keypad">${keys.map((k) => (k ? `<button class="k" data-a="nkey" data-v="${k}" ${S.lock ? 'disabled' : ''}>${k}</button>` : '<span></span>')).join('')}<button class="k go" data-a="ncheck" ${S.lock ? 'disabled' : ''}>${UI.ses && UI.ses.kind === 'test' ? 'Save answer' : 'Check ✓'}</button></div>`;
+    }
+    if (q.type === 'text') return `<input class="textin" id="ti" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" value="${esc(S.v || '')}" ${S.lock ? 'disabled' : ''} aria-label="Your answer"><div class="actions"><button class="btn primary" data-a="tcheck" ${S.lock ? 'disabled' : ''}>${UI.ses && UI.ses.kind === 'test' ? 'Save answer' : 'Check ✓'}</button></div>`;
+    if (q.type === 'tiles') {
+      const used = S.used || [];
+      return `<div class="built">${used.map((ti, j) => `<button class="ltile" data-a="untile" data-j="${j}" ${S.lock ? 'disabled' : ''}>${esc(q.tiles[ti])}</button>`).join('')}</div>
+        <div class="tilepool">${q.tiles.map((t, ti) => `<button class="ltile ${used.includes(ti) ? 'used' : ''}" data-a="tile" data-t="${ti}" ${S.lock ? 'disabled' : ''}>${esc(t)}</button>`).join('')}</div>
+        <div class="actions"><button class="btn" data-a="tileclear" ${S.lock ? 'disabled' : ''}>Start again</button><button class="btn primary" data-a="tilecheck" ${S.lock || !used.length ? 'disabled' : ''}>Check ✓</button></div>`;
+    }
+    if (q.type === 'order') {
+      const used = S.used || [];
+      return `<div class="ordered">${used.map((ix, j) => `<button class="otile" data-a="unorder" data-j="${j}" ${S.lock ? 'disabled' : ''}>${esc(q.shown[ix])}</button>`).join('') || '<span class="muted">Tap them in order</span>'}</div>
+        <div class="tilepool">${q.shown.map((t, ix) => `<button class="otile ${used.includes(ix) ? 'ltile used' : ''}" data-a="order" data-i="${ix}" ${S.lock ? 'disabled' : ''}>${esc(t)}</button>`).join('')}</div>
+        <div class="actions"><button class="btn" data-a="orderclear" ${S.lock ? 'disabled' : ''}>Start again</button><button class="btn primary" data-a="ordercheck" ${S.lock || used.length !== q.shown.length ? 'disabled' : ''}>Check ✓</button></div>`;
+    }
+    if (q.type === 'read') return `<p class="center muted">Grown-up: did they read it correctly?</p><div class="actions"><button class="btn danger big" style="width:auto" data-a="readmark" data-v="no">✗ Not yet</button><button class="btn primary big" style="width:auto" data-a="readmark" data-v="yes">✓ Read it</button></div>`;
+    return '';
+  }
+
+  VIEWS.play = () => {
+    const s = UI.ses, it = s.items[s.i], q = it.q;
+    const st = s.st || (s.st = {});
+    const fb = st.fb ? `<div class="fb ${st.fb.k}">${st.fb.h}</div>` : '';
+    return `<header class="top"><div class="in qtop"><button class="iconbtn" data-a="quit" aria-label="Stop">✕</button><div class="prog"><i style="width:${pct(s.i, s.items.length)}%"></i></div><span class="chip">⭐ ${s.stars}</span></div></header>
+      <div class="wrap"><div class="qcard">${qTag(it)}${s.placing && s.i === 0 ? '<div class="banner blue">Let\'s find your level! Some questions might be easy and some tricky. Just do your best.</div>' : s.checking && s.i === 0 ? '<div class="banner blue">Check-in time! A few harder questions to see if you\'re ready to jump ahead. Just do your best.</div>' : ''}${qBody(q, true)}<div id="aa">${answerArea(q, st)}</div>${fb}
+      ${st.next ? `<div class="actions"><button class="btn primary big" data-a="next">Next →</button></div>` : ''}</div></div>`;
+  };
+  AFTER.play = () => {
+    const s = UI.ses, it = s.items[s.i], q = it.q, c = kid();
+    if (!s.st.shownAt) s.st.shownAt = now();
+    if (!s.st.spoken) { s.st.spoken = true; if (tts.ok && (q.speak || (c.settings.autoRead && q.type !== 'read'))) tts.speak(q.say || plain(q.ph) || q.prompt); }
+    const ti = document.getElementById('ti');
+    if (ti && !s.st.lock) { ti.focus(); ti.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); A.tcheck(); } }; ti.oninput = () => (s.st.v = ti.value); }
+  };
+  A.say = () => { const q = curQ(); tts.speak(q.say || plain(q.ph) || q.prompt); };
+  const curQ = () => (UI.ses.kind === 'test' ? UI.ses.items[UI.ses.i].q : UI.ses.items[UI.ses.i].q);
+
+  // generic answer handling
+  A.choose = (el) => { if (UI.ses.kind === 'test') return testChoose(el.dataset.k); submit(el.dataset.k, el); };
+  A.nkey = (el) => { const s = UI.ses, st = s.st; let v = st.v || ''; const k = el.dataset.v; if (k === '⌫') v = v.slice(0, -1); else if (k === '−') v = v.startsWith('-') ? v.slice(1) : '-' + v; else if (k === '.') { if (!v.includes('.')) v = (v || '0') + '.'; } else if (v.replace(/[-.]/g, '').length < 9) v += k; st.v = v; const nv = document.getElementById('nv'); if (nv) nv.innerHTML = v ? esc(v) : '<span class="ph">?</span>'; if (s.kind === 'test') s.ans[s.i] = v; };
+  A.ncheck = () => { const st = UI.ses.st; if (!st.v) return; if (UI.ses.kind === 'test') return testSave(st.v); submit(st.v); };
+  A.tcheck = () => { const ti = document.getElementById('ti'); const v = ti ? ti.value.trim() : ''; if (!v) return; UI.ses.st.v = v; if (UI.ses.kind === 'test') return testSave(v); submit(v); };
+  A.tile = (el) => { const st = UI.ses.st; st.used = (st.used || []).concat(Number(el.dataset.t)); rerenderAnswer(); };
+  A.untile = (el) => { const st = UI.ses.st; st.used.splice(Number(el.dataset.j), 1); rerenderAnswer(); };
+  A.tileclear = () => { UI.ses.st.used = []; rerenderAnswer(); };
+  A.tilecheck = () => { const q = curQ(), st = UI.ses.st; submit((st.used || []).map((i) => q.tiles[i]).join('')); };
+  A.order = (el) => { const st = UI.ses.st; st.used = (st.used || []).concat(Number(el.dataset.i)); rerenderAnswer(); };
+  A.unorder = (el) => { const st = UI.ses.st; st.used.splice(Number(el.dataset.j), 1); rerenderAnswer(); };
+  A.orderclear = () => { UI.ses.st.used = []; rerenderAnswer(); };
+  A.ordercheck = () => { const q = curQ(), st = UI.ses.st; const resp = (st.used || []).map((i) => q.shown[i]); if (UI.ses.kind === 'test') return testSave(resp); submit(resp); };
+  A.readmark = (el) => { if (UI.ses.kind === 'test') return testSave(el.dataset.v, true); submit(el.dataset.v); };
+  function rerenderAnswer() { const aa = document.getElementById('aa'); if (aa) aa.innerHTML = answerArea(curQ(), UI.ses.st); }
+
+  const PRAISE = ['Brilliant!', 'Well done!', 'Super!', 'Fantastic!', 'You got it!', 'Great thinking!', 'Amazing!', 'Spot on!'];
+  function submit(resp, el) {
+    const s = UI.ses, it = s.items[s.i], q = it.q, st = s.st, c = kid();
+    if (st.lock) return;
+    const ok = TT.check(q, resp);
+    if (ok) {
+      const score = s.tries === 0 ? 1 : 0.5;
+      record(it, score, s.tries === 0 ? now() - (st.shownAt || now()) : 0);
+      st.lock = true; if (q.type === 'choice') { st.sel = resp; st.reveal = true; }
+      if (s.tries === 0) { s.stars++; s.correct++; starPop(); }
+      st.fb = { k: 'good', h: `<b class="fbh">${PRAISE[Math.floor(Math.random() * PRAISE.length)]}</b>${s.tries ? 'You worked it out.' : ''}` };
+      render();
+      if (c.settings.autoRead && tts.ok) tts.speak(plain(st.fb.h));
+      clearTimeout(s.adv); s.adv = setTimeout(() => { if (UI.view === 'play' && UI.ses === s) A.next(); }, q.type === 'choice' ? 1100 : 1300);
+      return;
+    }
+    if (s.tries === 0 && c.settings.hints !== 'answer' && it.mode !== 'place' && it.mode !== 'check') {
+      s.tries = 1;
+      if (q.type === 'choice') st.wrong = (st.wrong || []).concat(resp);
+      if (q.type === 'number' || q.type === 'text') st.v = '';
+      if (q.type === 'tiles' || q.type === 'order') st.used = [];
+      st.fb = { k: 'hint', h: `<b class="fbh">Not quite, try again.</b>${esc(q.hint || 'Have another look.')}` };
+      render();
+      const card = document.querySelector('.qcard'); card && card.classList.add('shake');
+      if (tts.ok && c.settings.autoRead) tts.speak('Not quite. ' + (q.hint || ''));
+      return;
+    }
+    record(it, 0);
+    st.lock = true; st.reveal = true; if (q.type === 'choice') st.wrong = (st.wrong || []).concat(resp);
+    const ans = q.type === 'choice' ? plain((q.options.find((o) => o.k === q.answer) || {}).h) || TT.answerText(q) : TT.answerText(q);
+    st.fb = { k: 'bad', h: it.mode === 'place' || it.mode === 'check' ? `<b class="fbh">That's OK!</b>The answer was ${q.type === 'choice' && q.options.find((o) => o.k === q.answer).h ? 'the one shown in green' : '<b>' + esc(ans) + '</b>'}.` : `<b class="fbh">The answer is ${q.type === 'choice' && (q.options.find((o) => o.k === q.answer) || {}).h ? 'the one in green' : esc(ans)}.</b>${esc(q.explain || '')}` };
+    st.next = true;
+    render();
+    if (tts.ok && c.settings.autoRead) tts.speak(plain(st.fb.h));
+  }
+  function record(it, score, ms) {
+    const s = UI.ses, c = kid(), pr = prog();
+    s.answered++;
+    const ev = E.answer(pr, it, score, s.id, now(), ms, s.allow);
+    s.log.push({ skillId: it.skillId, score, ms });
+    if (ev.jumped) { s.jumps.push(ev.jumped); setTimeout(() => { toast('🚀 You jumped ahead in ' + ev.jumped + '!'); confetti(); }, 300); }
+    else if (ev.mastered) { s.levelUps.push(ev.mastered); setTimeout(() => { toast('⭐ Level up! ' + TT.skillById[ev.mastered].title.replace(/ \(set.*$/, '')); confetti(); }, 300); }
+    const ad = E.adapt(s, pr, s.r, s.ctx);
+    if (ad === 'up') setTimeout(() => toast("You're flying! Let's try something harder."), ev.mastered ? 2900 : 400);
+    St.saveProg(c.id);
+  }
+  A.next = () => {
+    const s = UI.ses; clearTimeout(s.adv);
+    if (s.i + 1 >= s.items.length) return finishSession();
+    s.i++; s.tries = 0; s.st = {}; render(); window.scrollTo(0, 0);
+  };
+  A.quit = () => { const s = UI.ses; clearTimeout(s && s.adv); if (s && s.kind === 'test') return confirmBox('Stop this test? It will not be saved.', () => { clearInterval(s.timer); go('tests'); }, () => {}); if (s && s.answered) finishSession(); else go('home'); };
+  function finishSession() {
+    const s = UI.ses, c = kid(), pr = prog(), t = now();
+    const bonus = s.levelUps.length * 3 + s.jumps.length * 5;
+    const before = E.stars(pr);
+    pr.sessions.push({ id: s.id, d: E.dayKey(s.start), t: s.start, u: t, ms: t - s.start, n: s.answered, c: s.correct, st: s.stars + bonus, subj: s.subj, lv: s.levelUps, jp: s.jumps });
+    E.snapshot(pr, c, t);
+    St.saveProg(c.id); St.flush();
+    const after = E.stars(pr);
+    s.newSticker = Math.floor(after / E.STICKER_EVERY) > Math.floor(before / E.STICKER_EVERY) ? E.STICKERS[(Math.floor(after / E.STICKER_EVERY) - 1) % E.STICKERS.length] : null;
+    s.bonus = bonus;
+    go('done');
+    if (s.levelUps.length || s.jumps.length || s.newSticker) confetti();
+  }
+  VIEWS.done = () => {
+    const s = UI.ses, c = kid();
+    return `${top('', 'All done!')}<div class="wrap done">${TT.S.pip('happy')}
+      <h1>Great work, ${esc(c.name)}!</h1>
+      <div class="bigstars">⭐ ${s.stars + s.bonus}</div>
+      <p class="muted">${s.correct} out of ${s.answered} right first time${s.bonus ? `, plus ${s.bonus} bonus stars for moving up` : ''}.</p>
+      ${s.newSticker ? `<div class="banner" style="font-size:20px">You earned a new sticker! <span style="font-size:44px">${s.newSticker}</span></div>` : ''}
+      ${s.jumps.length ? `<h3>You jumped ahead in:</h3><ul class="levelups">${s.jumps.map((j) => `<li>🚀 ${esc(j)}</li>`).join('')}</ul>` : ''}
+      ${s.levelUps.length ? `<h3>You levelled up in:</h3><ul class="levelups">${s.levelUps.map((id) => `<li>⭐ ${esc(TT.skillById[id].title.replace(/ \(set.*$/, ''))}</li>`).join('')}</ul>` : ''}
+      <div class="actions"><button class="btn primary big" style="max-width:420px" data-a="home">Back home</button></div></div>`;
+  };
+
+  /* ---------------- tests ---------------- */
+  A.tests = () => go('tests');
+  VIEWS.tests = () => {
+    const c = kid(), list = TT.testsFor(c), pr = prog();
+    const groups = [...new Set(list.map((t) => t.group))];
+    return `${top(back(), 'Practice tests')}<div class="wrap">${groups.map((g) => `<h2 style="margin-top:20px">${esc(g)}</h2><div class="testlist">${list.filter((t) => t.group === g).map((t) => { const last = pr.tests.filter((x) => x.test === t.id).slice(-1)[0]; return `<div class="testitem"><div><h3>${esc(t.name)}</h3><p>${esc(t.desc)}${last ? ` Last time: <b>${last.max ? last.score + '/' + last.max : '—'}</b> on ${fmtDate(last.t)}.` : ''}</p></div><button class="btn primary" data-a="testintro" data-id="${t.id}">Start</button></div>`; }).join('')}</div>`).join('') || '<p class="muted">No practice tests are switched on. A grown-up can turn them on in settings.</p>'}</div>`;
+  };
+  A.testintro = (el) => go('testintro', { id: el.dataset.id });
+  VIEWS.testintro = () => {
+    const t = TT.testById[UI.p.id];
+    const tips = { paper: 'You can move between questions and change your answers before you finish.', adaptive: 'Each question is chosen for you. When you get one right, the next is harder. You cannot go back, so take your time.', timed: 'Each question disappears after 6 seconds. Type the answer and press Save. Do not worry if you miss one.', parent: 'Read each word out loud to your grown-up. Alien words are made-up words: just sound them out.', writing: 'You will need paper and a pencil. When the time is up, a grown-up will mark it with a checklist.' };
+    return `${top(back('tests'), esc(t.name))}<div class="wrap"><div class="panel" style="margin-top:20px"><h2>${esc(t.name)}</h2><p>${esc(t.desc)}</p><div class="banner blue">${tips[t.style]}</div>${t.minutes ? `<p class="muted">Time: ${t.minutes} minutes${t.style === 'timed' ? ' (about)' : ''}.</p>` : ''}<button class="btn primary big" data-a="teststart" data-id="${t.id}">I'm ready, start!</button></div></div>`;
+  };
+  A.teststart = (el) => {
+    const t = TT.testById[el.dataset.id], c = kid(), r = TT.R(), y = TT.childYear(c);
+    if (t.style === 'writing') { const list = TT.WRITING[t.level]; UI.writing = { test: t, prompt: r.pick(list), start: now() }; return go('writing'); }
+    let items = [];
+    if (t.style === 'adaptive') items = [];
+    else items = t.build(r, { year: y });
+    UI.ses = { id: TT.uid(), kind: 'test', def: t, items, i: 0, ans: [], start: now(), st: {}, r, lvl: Math.max(3, Math.min(6, y)), sec: 0, secN: 0, levels: [] };
+    if (t.style === 'adaptive') { const first = TT.adaptiveNext(r, t, 0, UI.ses.lvl); UI.ses.items.push(first); UI.ses.total = t.sections.reduce((a, s) => a + s[2], 0); }
+    UI.ses.deadline = now() + t.minutes * 60000;
+    UI.ses.timer = setInterval(testTick, 1000);
+    if (t.style === 'timed') UI.ses.qDeadline = now() + t.perQ * 1000;
+    go('test');
+  };
+  function testTick() {
+    const s = UI.ses; if (!s || s.kind !== 'test' || UI.view !== 'test') return;
+    const left = Math.max(0, s.deadline - now());
+    const el = document.getElementById('tmr'); if (el) { el.textContent = s.def.style === 'timed' ? Math.max(0, Math.ceil((s.qDeadline - now()) / 1000)) + 's' : `${Math.floor(left / 60000)}:${String(Math.floor((left % 60000) / 1000)).padStart(2, '0')}`; el.classList.toggle('low', left < 120000); }
+    if (s.def.style === 'timed' && now() >= s.qDeadline) { testSave(s.st.v || '', true); return; }
+    if (left <= 0) { toast("Time's up!"); finishTest(); }
+  }
+  VIEWS.test = () => {
+    const s = UI.ses, t = s.def, it = s.items[s.i], q = it.q;
+    const st = s.st, total = t.style === 'adaptive' ? s.total : s.items.length;
+    if (st.v == null && s.ans[s.i] != null && t.style !== 'adaptive') { if (q.type === 'choice') st.sel = s.ans[s.i]; else st.v = s.ans[s.i]; }
+    const nav = t.style === 'paper' ? `<div class="qnav">${s.items.map((_, j) => `<button class="${s.ans[j] != null && s.ans[j] !== '' ? 'done' : ''} ${j === s.i ? 'cur' : ''}" data-a="tgo" data-j="${j}">${j + 1}</button>`).join('')}</div>` : '';
+    return `<header class="top"><div class="in qtop"><button class="iconbtn" data-a="quit" aria-label="Stop">✕</button><div class="prog"><i style="width:${pct(s.i, total)}%"></i></div><span class="chip timer" id="tmr">…</span></div></header>
+      <div class="wrap"><div class="qcard"><span class="qtag" style="background:var(--c-tests)">${esc(it.sec || t.name)} · Question ${s.i + 1} of ${total}</span>${qBody(q, true)}<div id="aa">${answerArea(q, st)}</div>
+      ${t.style === 'paper' ? `<div class="actions"><button class="btn" data-a="tprev" ${s.i === 0 ? 'disabled' : ''}>← Back</button><button class="btn blue" data-a="tnext">${s.i + 1 === s.items.length ? 'Review' : 'Next →'}</button></div>${nav}<div class="actions"><button class="btn primary" data-a="tfinish">Finish test</button></div>` : ''}
+      ${t.style === 'adaptive' && st.sel ? '<div class="actions"><button class="btn primary big" data-a="tconfirm">Next →</button></div>' : ''}</div></div>`;
+  };
+  AFTER.test = () => { testTick(); AFTER.play2(); };
+  AFTER.play2 = () => { const ti = document.getElementById('ti'); if (ti) { ti.focus(); ti.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); A.tcheck(); } }; } };
+  function testChoose(k) {
+    const s = UI.ses; s.st.sel = k;
+    if (s.def.style === 'paper') { s.ans[s.i] = k; rerenderAnswer(); const b = document.querySelectorAll('.qnav button')[s.i]; b && b.classList.add('done'); }
+    else render();
+  }
+  function testSave(v, auto) {
+    const s = UI.ses;
+    s.ans[s.i] = v;
+    if (s.def.style === 'paper') { if (!auto) A.tnext(); return; }
+    advanceTest();
+  }
+  A.tconfirm = () => { const s = UI.ses; s.ans[s.i] = s.st.sel; advanceTest(); };
+  function advanceTest() {
+    const s = UI.ses, t = s.def;
+    if (t.style === 'adaptive') {
+      const it = s.items[s.i], ok = TT.check(it.q, s.ans[s.i]);
+      s.levels.push(s.lvl);
+      s.lvl = Math.max(3, Math.min(6, s.lvl + (ok ? 1 : -1)));
+      s.secN++;
+      if (s.secN >= t.sections[s.sec][2]) { s.sec++; s.secN = 0; }
+      if (s.sec >= t.sections.length) return finishTest();
+      const nx = TT.adaptiveNext(s.r, t, s.sec, s.lvl);
+      if (!nx) return finishTest();
+      s.items.push(nx);
+    }
+    if (s.i + 1 >= s.items.length) return finishTest();
+    s.i++; s.st = {};
+    if (t.style === 'timed') s.qDeadline = now() + t.perQ * 1000;
+    render();
+  }
+  A.tnext = () => { const s = UI.ses; if (s.i + 1 < s.items.length) { s.i++; s.st = {}; render(); } else A.tfinish(); };
+  A.tprev = () => { const s = UI.ses; if (s.i > 0) { s.i--; s.st = {}; render(); } };
+  A.tgo = (el) => { const s = UI.ses; s.i = Number(el.dataset.j); s.st = {}; render(); };
+  A.tfinish = () => { const s = UI.ses, left = s.items.filter((_, j) => s.ans[j] == null || s.ans[j] === '').length; confirmBox(left ? `You have ${left} question${left > 1 ? 's' : ''} without an answer. Finish anyway?` : 'Finish the test and see your score?', finishTest, () => render()); };
+  function finishTest() {
+    const s = UI.ses, t = s.def, c = kid(), pr = prog();
+    clearInterval(s.timer);
+    const by = {}; let score = 0;
+    const review = s.items.map((it, j) => {
+      const ok = TT.check(it.q, s.ans[j]);
+      if (ok) score++;
+      const k = it.sec || 'Questions'; by[k] = by[k] || [0, 0]; by[k][1]++; if (ok) by[k][0]++;
+      const given = s.ans[j] == null || s.ans[j] === '' ? '—' : it.q.type === 'choice' ? plain((it.q.options.find((o) => o.k === s.ans[j]) || {}).h) || (it.q.options.find((o) => o.k === s.ans[j]) || {}).t : Array.isArray(s.ans[j]) ? s.ans[j].join(', ') : s.ans[j];
+      const right = it.q.type === 'choice' ? plain((it.q.options.find((o) => o.k === it.q.answer) || {}).h) || TT.answerText(it.q) : TT.answerText(it.q);
+      const pp = plain(it.q.ph) || it.q.prompt || '', bb = String(it.q.big || it.q.sub || '');
+      return { p: pp, big: bb && !pp.includes(bb) ? bb : '', ok, given, right, pic: it.q.type === 'choice' && !!(it.q.options[0] || {}).h };
+    });
+    const max = t.style === 'adaptive' ? s.items.length : s.items.length;
+    const res = { id: s.id, test: t.id, t: s.start, u: now(), secs: Math.round((now() - s.start) / 1000), score, max, by, st: Math.ceil(score / 2), lvl: s.levels.length ? Math.round((10 * s.levels.reduce((a, b) => a + b, 0)) / s.levels.length) / 10 : undefined };
+    pr.tests.push(res); St.saveProg(c.id); St.flush();
+    UI.result = { res, review, def: t };
+    go('testdone');
+    if (pct(score, max) >= 80) confetti();
+  }
+  VIEWS.testdone = () => {
+    const { res, review, def } = UI.result;
+    return `${top('', 'Test finished')}<div class="wrap"><div class="done">${TT.S.pip('happy')}<h1>${res.score} out of ${res.max}</h1><p class="muted">${pct(res.score, res.max)}% · ${minutes(res.secs * 1000)} minute${minutes(res.secs * 1000) === 1 ? '' : 's'}${res.lvl ? ` · average level reached: Year ${res.lvl}` : ''}</p></div>
+      <div class="panel"><h3>By section</h3><ul class="list">${Object.entries(res.by).map(([k, v]) => `<li><b>${esc(k)}</b>: ${v[0]} / ${v[1]}</li>`).join('')}</ul></div>
+      <div class="panel"><h3>Check your answers</h3><ul class="review">${review.map((x, j) => `<li><span class="${x.ok ? 'ok' : 'no'}">${x.ok ? '✓' : '✗'}</span> <b>${j + 1}.</b> ${esc(x.p)} ${x.big ? `<i>${esc(x.big)}</i>` : ''}<br><span class="muted">${def.style === 'parent' ? (x.ok ? 'Read correctly' : 'Not yet') : x.pic ? (x.ok ? 'Correct' : 'Picture answer: try this type again in practice') : `Your answer: ${esc(x.given)}${x.ok ? '' : ` · Correct answer: <b>${esc(x.right)}</b>`}`}</span></li>`).join('')}</ul></div>
+      <div class="actions"><button class="btn primary big" style="max-width:420px" data-a="tests">Back to tests</button></div></div>`;
+  };
+
+  /* writing task */
+  VIEWS.writing = () => {
+    const w = UI.writing, t = w.test, left = Math.max(0, w.start + t.minutes * 60000 - now());
+    return `${top(back('tests'), esc(t.name))}<div class="wrap"><div class="panel" style="margin-top:20px"><h2>Your writing task</h2><div class="qsub" style="font-size:24px">${esc(w.prompt)}</div>
+      <p>Write your answer on paper. Plan for a few minutes first. Time left: <b class="timer" id="wt">${Math.ceil(left / 60000)} min</b></p>
+      <div class="banner">Remember: ${t.level === 8 ? 'capital letters, full stops, interesting words, and a good ending.' : 'paragraphs, varied sentences, ambitious vocabulary, and a strong ending.'}</div>
+      <button class="btn primary big" data-a="wfinish">I've finished: grown-up, please mark</button></div></div>`;
+  };
+  AFTER.writing = () => { clearInterval(UI.wTimer); UI.wTimer = setInterval(() => { const el = document.getElementById('wt'); if (!el || !UI.writing) return clearInterval(UI.wTimer); const left = Math.max(0, UI.writing.start + UI.writing.test.minutes * 60000 - now()); el.textContent = left ? Math.ceil(left / 60000) + ' min' : "Time's up!"; }, 5000); };
+  A.wfinish = () => askPin(() => go('wmark'), 'writing');
+  A.writing = () => go('writing');
+  VIEWS.wmark = () => {
+    const w = UI.writing, list = TT.CHECKLIST[w.test.level];
+    return `${top(back('tests'), 'Marking')}<div class="wrap"><form class="panel" id="wm" style="margin-top:20px"><h2>Mark the writing</h2><p class="muted">Task: ${esc(w.prompt)}</p><p>Tick each thing the writing does well. Each tick is one mark.</p>
+      ${list.map((x, i) => `<label class="check"><input type="checkbox" name="c${i}"><span>${esc(x)}</span></label>`).join('')}
+      <div class="field" style="margin-top:14px"><label for="wn">Note for next time (optional)</label><input id="wn" maxlength="200" placeholder="e.g. Try using paragraphs"></div>
+      <button class="btn primary big" type="submit">Save marks</button></form></div>`;
+  };
+  AFTER.wmark = () => { const f = document.getElementById('wm'); f.onsubmit = (e) => { e.preventDefault(); const w = UI.writing, list = TT.CHECKLIST[w.test.level]; const ticks = list.map((_, i) => f.querySelector(`[name=c${i}]`).checked); const sc = ticks.filter(Boolean).length; const pr = prog(); pr.writing.push({ id: TT.uid(), t: now(), u: now(), test: w.test.id, prompt: w.prompt, score: sc, of: list.length, ticks, note: f.querySelector('#wn').value.trim() }); pr.tests.push({ id: TT.uid(), test: w.test.id, t: w.start, u: now(), secs: Math.round((now() - w.start) / 1000), score: sc, max: list.length, by: {}, st: sc }); St.saveProg(UI.childId); St.flush(); UI.writing = null; toast(`Saved: ${sc} out of ${list.length}. ${sc >= 7 ? 'Brilliant writing!' : 'Well done!'}`); go('tests'); }; };
+
+  /* confirm dialog */
+  function confirmBox(msg, yes, no) {
+    const d = document.createElement('div');
+    d.style.cssText = 'position:fixed;inset:0;background:rgba(10,15,40,.55);display:grid;place-items:center;z-index:50;padding:20px';
+    d.innerHTML = `<div class="panel" style="max-width:420px;width:100%"><p style="font-size:20px">${esc(msg)}</p><div class="actions"><button class="btn" data-x="no">No</button><button class="btn primary" data-x="yes">Yes</button></div></div>`;
+    d.onclick = (e) => { const x = e.target.closest('[data-x]'); if (!x) return; d.remove(); (x.dataset.x === 'yes' ? yes : no || (() => {}))(); };
+    document.body.appendChild(d);
+  }
+  UI.confirm = confirmBox;
+
+  /* ---------------- grown-ups area ---------------- */
+  VIEWS.parent = () => {
+    const tab = UI.p.tab || 'family', kids = fam().children;
+    const tabs = `<div class="tabs">${kids.map((c) => `<button class="${tab === c.id ? 'on' : ''}" data-a="ptab" data-t="${c.id}">${c.avatar} ${esc(c.name)}</button>`).join('')}<button class="${tab === 'family' ? 'on' : ''}" data-a="ptab" data-t="family">Family settings</button></div>`;
+    return `${top(back('profiles'), 'Grown-ups', syncDot())}<div class="wrap">${tabs}${tab === 'family' ? familyPanel() : childPanel(St.child(tab))}</div>`;
+  };
+  A.ptab = (el) => { if (UI.view !== 'parent') return go('parent', { tab: el.dataset.t }); UI.p.tab = el.dataset.t; render(); };
+  function childPanel(c) {
+    if (!c) return '';
+    const pr = St.prog(c.id), y = TT.childYear(c), week = pr.sessions.filter((s) => now() - s.t < 7 * 864e5);
+    const q = week.reduce((a, s) => a + (s.n || 0), 0), cr = week.reduce((a, s) => a + (s.c || 0), 0), mins = week.reduce((a, s) => a + Math.min(s.ms || 0, 3600000), 0);
+    const strug = E.struggling(pr), ups = E.recentMastered(pr, 14);
+    const subs = E.enabledSubjects(c);
+    const rep = E.report(pr, c, 7), rep14 = E.report(pr, c, 14);
+    const nm = esc(c.name), title = (k) => esc(k.title.replace(/ \(set.*$/, ''));
+    const summary = !rep.sessions ? `${nm} hasn't practised in the last 7 days.` : [
+      `${nm} practised on ${rep.days} day${rep.days === 1 ? '' : 's'} this week: ${rep.q} questions, ${pct(rep.c, rep.q)}% right first time.`,
+      rep.ups.length || rep.jumps.length ? `Moved up in ${rep.ups.length} skill${rep.ups.length === 1 ? '' : 's'}${rep.jumps.length ? ` and jumped ahead after a check-in in ${[...new Set(rep.jumps.map((j) => j.strand))].map(esc).join(', ')}` : ''}.` : 'No new skills mastered yet this week.',
+      rep.hard.length ? `Finding ${title(rep.hard[0].s)} hard${rep.hard.length > 1 ? ` (and ${rep.hard.length - 1} more)` : ''}.` : '',
+      rep.slow.length ? `Getting the right answers but not yet quick at ${title(rep.slow[0].s)}.` : '',
+    ].filter(Boolean).join(' ');
+    const wk = E.weekly(pr, 8), maxU = Math.max(4, ...wk.map((w) => w.ups));
+    const chart = (() => { const W = 340, H = 170, L = 36, B = 136, bw = (W - L - 6) / 8; let g = ''; for (let v = 0; v <= 100; v += 50) { const yy = B - (v / 100) * (B - 14); g += `<line x1="${L}" y1="${yy}" x2="${W - 4}" y2="${yy}" style="stroke:var(--line)"/><text x="${L - 5}" y="${yy + 4}" text-anchor="end" class="st" style="font-size:10px;fill:var(--coral)">${v}%</text>`; } let pts = []; wk.forEach((w, i) => { const x = L + i * bw + 4, h = (w.ups / maxU) * (B - 14); g += `<rect x="${x}" y="${B - h}" width="${bw - 10}" height="${h}" rx="3" style="fill:${COL.maths}"/>${w.ups ? `<text x="${x + (bw - 10) / 2}" y="${B - h - 4}" text-anchor="middle" class="st" style="font-size:11px">${w.ups}</text>` : ''}<text x="${x + (bw - 10) / 2}" y="${B + 16}" text-anchor="middle" class="st" style="font-size:10px">${w.label}</text>`; if (w.acc != null) pts.push([x + (bw - 10) / 2, B - w.acc * (B - 14)]); }); if (pts.length > 1) g += `<polyline points="${pts.map((p) => p.join(',')).join(' ')}" style="fill:none;stroke:var(--coral);stroke-width:2.5"/>`; pts.forEach((p) => (g += `<circle cx="${p[0]}" cy="${p[1]}" r="3.5" style="fill:var(--coral)"/>`)); return `<svg viewBox="0 0 ${W} ${H}" class="wkchart" role="img" aria-label="Skills moved up and accuracy, last 8 weeks">${g}</svg>`; })();
+    const trendTxt = (subj) => { const t = rep.trend[subj]; if (!t || t.then == null || t.now == null || t.now === t.then) return ''; return t.now > t.then ? ` <span class="pill up">▲ from ${TT.yearName(t.then)} a month ago</span>` : ` <span class="pill">▼ from ${TT.yearName(t.then)}</span>`; };
+    const ckTxt = TT.SUBJECTS.filter((S) => subs.includes(S.id) && E.lastCheck(pr, S.id)).map((S) => `${S.short} ${fmtDate(E.lastCheck(pr, S.id))}`).join(' · ');
+    const subjHtml = TT.SUBJECTS.map((S) => {
+      const on = subs.includes(S.id), lv = E.subjectLevel(pr, S.id, y), stt = E.subjectStats(pr, S.id);
+      const upto = TT.skills.filter((k) => k.subj === S.id && k.y <= Math.min(6, y + 1)), um = upto.filter((k) => E.isM(pr.sk[k.id])).length;
+      const strands = E.strandsCached(S.id);
+      return `<details class="subj"><summary><div><b>${S.name}</b> ${on ? '' : '<span class="pill">off</span>'}${on ? trendTxt(S.id) : ''}<div class="small muted">${lv == null ? '' : lv > 6 ? 'Everything mastered' : 'Working at ' + TT.yearName(lv)} · ${um} of ${upto.length} skills up to ${TT.yearName(Math.min(6, y + 1))} (${stt.mastered} of ${stt.total} in total)</div><div class="meter"><i style="width:${pct(um, upto.length)}%;background:${COL[S.id]}"></i></div></div><span class="pill">Details</span></summary>
+        ${strands.map((st) => `<div class="strand"><h4>${esc(st.name)} <span class="pill">${TT.yearName(Math.min(E.strandLevel(pr, st), 6))}${E.frontier(pr, st) ? '' : ' ✓'}</span></h4>${st.skills.map((k) => { const r = pr.sk[k.id]; const cls = E.isM(r) ? (r.pl ? 'p' : 'm') : r && r.n >= 5 && r.h.slice(-8).reduce((a, b) => a + b, 0) / Math.min(8, r.h.length) < 0.6 ? 's' : r && r.n ? 'l' : ''; return `<div class="skl"><span class="dot ${cls}" title="${cls === 'm' ? 'Mastered' : cls === 'p' ? 'Placed as known' : cls === 's' ? 'Finding it hard' : cls === 'l' ? 'Learning' : 'Not started'}"></span><span>${TT.yearShort(k.y)} · ${esc(k.title)}${r && r.n ? ` <span class="muted">(${r.ok}/${r.n}${r.sp && r.sp.length && E.FLUENT[k.id] ? ` · ${(E.median(r.sp.slice(-5)) / 1000).toFixed(1)}s` : ''}${E.isM(r) ? ` · ${Math.round(100 * E.strength(r, now()))}% secure` : ''})</span>` : ''}</span><button data-a="skilltoggle" data-c="${c.id}" data-k="${k.id}">${E.isM(r) ? 'Practise again' : 'Mark as known'}</button></div>`; }).join('')}</div>`).join('')}</details>`;
+    }).join('');
+    const tests = pr.tests.slice(-12).reverse();
+    return `<div class="panel"><div class="row"><span style="font-size:44px">${c.avatar}</span><div><h2 style="margin:0">${esc(c.name)}</h2><span class="muted">${TT.yearName(y)} · moves up on 1 September</span></div><div class="spacer"></div><button class="btn small" data-a="csettings" data-c="${c.id}">Settings</button></div>
+      <h3 style="margin-top:16px">Last 7 days</h3><div class="kpis"><div class="kpi"><b>${week.length}</b><span>sessions</span></div><div class="kpi"><b>${week.length ? minutes(mins) : 0}</b><span>minutes</span></div><div class="kpi"><b>${q}</b><span>questions</span></div><div class="kpi"><b>${pct(cr, q)}%</b><span>right first time</span></div><div class="kpi"><b>${E.streak(pr)}</b><span>day streak</span></div><div class="kpi"><b>${E.stars(pr)}</b><span>stars</span></div></div>
+      <div class="banner blue" style="font-size:17px">${summary}</div>
+      <h3>Last 8 weeks</h3><div class="chartwrap">${chart}</div><p class="small muted"><span class="key-sw" style="background:${COL.maths}"></span> skills moved up each week <span class="key-sw" style="background:var(--coral)"></span> % right first time</p>
+      ${ckTxt ? `<p class="small muted">Last check-ins: ${ckTxt}. Every topic area gets a short check-in every two weeks: two harder questions, and if both are right first time the app jumps ahead.</p>` : ''}</div>
+      ${strug.length ? `<div class="panel"><h3>Finding these hard</h3><p class="small muted">The app has stepped back to easier work in these areas. Doing a few together can really help.</p><ul class="list">${strug.slice(0, 8).map((x) => `<li><b>${esc(x.s.title)}</b> <span class="muted">· ${TT.subjectById[x.s.subj].short}, ${TT.yearName(x.s.y)} · ${Math.round(x.mean * 100)}% recently</span></li>`).join('')}</ul></div>` : ''}
+      ${rep14.jumps.length || rep14.nearly.length || rep14.slow.length || rep14.downs.length ? `<div class="panel"><h3>What's changing</h3>
+        ${rep14.jumps.length ? `<h4>Jumped ahead after a check-in</h4><ul class="list">${rep14.jumps.slice(-6).reverse().map((j) => `<li>🚀 ${esc(j.strand)} <span class="muted">· now on ${title(TT.skillById[j.s])} · ${fmtDate(j.t)}</span></li>`).join('')}</ul>` : ''}
+        ${rep14.nearly.length ? `<h4>Nearly there</h4><p class="small muted">Doing well; needs one more good session, on another day, to count as mastered.</p><ul class="list">${rep14.nearly.slice(0, 6).map((x) => `<li>${title(x.s)} <span class="muted">· ${TT.subjectById[x.s.subj].short}</span></li>`).join('')}</ul>` : ''}
+        ${rep14.slow.length ? `<h4>Right, but not yet quick</h4><p class="small muted">Number facts only count once they're quick. Short, regular practice helps.</p><ul class="list">${rep14.slow.slice(0, 6).map((x) => `<li>${title(x.s)} <span class="muted">· about ${x.med ? (x.med / 1000).toFixed(1) : '?'}s per answer (target ${E.FLUENT[x.s.id]}s)</span></li>`).join('')}</ul>` : ''}
+        ${rep14.downs.length ? `<h4>Slipped back</h4><p class="small muted">Missed in review, so the app is practising these again.</p><ul class="list">${rep14.downs.slice(-6).reverse().map((d) => `<li>${title(TT.skillById[d.s])} <span class="muted">· ${fmtDate(d.t)}</span></li>`).join('')}</ul>` : ''}
+      </div>` : ''}
+      <div class="panel"><h3>Recently levelled up</h3>${ups.length ? `<ul class="list">${ups.slice(0, 10).map((x) => `<li>⭐ ${esc(x.s.title)} <span class="muted">· ${fmtDate(x.m)}</span></li>`).join('')}</ul>` : '<p class="muted">Nothing yet in the last two weeks.</p>'}</div>
+      <div class="panel"><h3>Subjects</h3><p class="small muted legend"><span class="dot m"></span> mastered <span class="dot p"></span> known from the level check <span class="dot l"></span> learning <span class="dot s"></span> finding it hard <span class="dot"></span> not started. "Mark as known" skips a skill; "Practise again" brings it back.</p>${subjHtml}</div>
+      <div class="panel"><h3>Practice tests and writing</h3>${tests.length ? `<ul class="list">${tests.map((t) => `<li><b>${esc((TT.testById[t.test] || {}).name || t.test)}</b>: ${t.score}/${t.max} (${pct(t.score, t.max)}%) <span class="muted">· ${fmtDate(t.t)}${t.lvl ? ` · level ${t.lvl}` : ''}</span></li>`).join('')}</ul>` : '<p class="muted">No tests yet.</p>'}
+      ${pr.writing.length ? `<h4>Writing notes</h4><ul class="list">${pr.writing.slice(-5).reverse().map((w) => `<li>${w.score}/${w.of} · ${fmtDate(w.t)}${w.note ? ` · <i>${esc(w.note)}</i>` : ''}</li>`).join('')}</ul>` : ''}</div>`;
+  }
+  A.skilltoggle = (el) => { const pr = St.prog(el.dataset.c), k = el.dataset.k, r = pr.sk[k]; if (E.isM(r)) { r.s = 'L'; r.h = []; r.pl = false; } else { pr.sk[k] = Object.assign(r || { n: 0, h: [], ss: 0, ok: 0 }, { s: 'M', pl: true, m: now(), rv: 0, due: now() + 3 * 864e5, t: now() }); } St.saveProg(el.dataset.c); const open = [...document.querySelectorAll('details.subj')].map((d) => d.open); render(); document.querySelectorAll('details.subj').forEach((d, i) => (d.open = open[i])); };
+  A.csettings = (el) => go('csettings', { id: el.dataset.c });
+  VIEWS.csettings = () => {
+    const c = St.child(UI.p.id), s = c.settings, y = TT.childYear(c), st = s.subjects || {};
+    const sw = (k, label, val, desc) => `<label class="switch"><span>${label}${desc ? `<br><span class="small muted">${desc}</span>` : ''}</span><input type="checkbox" data-a="cset" data-k="${k}" ${val ? 'checked' : ''}></label>`;
+    return `${top(`<button class="iconbtn" data-a="ptab" data-t="${c.id}" aria-label="Back">←</button>`, 'Settings: ' + esc(c.name))}<div class="wrap" style="margin-top:16px">
+      ${childForm({ av: c.avatar }, c)}
+      <div class="panel"><h3>Practice</h3>
+        <div class="field"><label for="qn">Questions per session</label><select id="qn" data-a="none">${[8, 10, 12, 16, 20, 25].map((n) => `<option ${((s.n || (y <= 1 ? 12 : 16)) === n) ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+        ${sw('autoRead', 'Read questions aloud', s.autoRead, 'Good for younger children. Spelling and listening questions are always read.')}
+        ${sw('hintsOn', 'Give a hint before showing the answer', s.hints !== 'answer')}
+        ${sw('typing', 'Type spellings on the keyboard', s.typing, 'Off: build words with letter tiles instead.')}
+      </div>
+      <div class="panel"><h3>Subjects</h3>${TT.SUBJECTS.map((S) => sw('subj:' + S.id, S.name, st[S.id] != null ? st[S.id] : S.on(y))).join('')}</div>
+      <div class="panel"><h3>Practice tests</h3>${sw('eightPlus', '8+ practice papers', s.eightPlus, 'Maths, English, reasoning and writing at Year 3 to 4 level.')}${sw('elevenPlus', '11+ practice papers', s.elevenPlus, 'Shows from Year 4. Grammar school (paper) and independent school (on-screen adaptive) styles.')}${sw('phonicsCheck', 'Phonics check practice', s.phonicsCheck, 'For Year 1 and 2. You mark each word as they read it.')}</div>
+      <div class="panel"><h3>Start again</h3><p class="small muted">Clears ${esc(c.name)}'s progress, stars and test results. This cannot be undone.</p><button class="btn danger" data-a="creset" data-c="${c.id}">Reset progress</button> <button class="btn danger" data-a="cremove" data-c="${c.id}">Remove ${esc(c.name)}</button></div></div>`;
+  };
+  AFTER.csettings = () => {
+    const c = St.child(UI.p.id), f = document.getElementById('cf');
+    UI.p.av = c.avatar;
+    f.onsubmit = (e) => { e.preventDefault(); const nm = f.querySelector('#cn').value.trim(); if (nm) c.name = nm; const ny = Number(f.querySelector('#cy').value); if (ny !== TT.childYear(c)) { c.year = ny; c.yearSetAt = now(); } c.avatar = UI.p.av || c.avatar; St.saveChild(c); toast('Saved.'); render(); };
+    const qn = document.getElementById('qn'); qn.onchange = () => { c.settings.n = Number(qn.value); St.saveChild(c); toast('Saved.'); };
+  };
+  A.none = () => {};
+  A.cset = (el) => {
+    const c = St.child(UI.p.id), k = el.dataset.k, v = el.checked;
+    if (k.startsWith('subj:')) { c.settings.subjects = c.settings.subjects || {}; c.settings.subjects[k.slice(5)] = v; }
+    else if (k === 'hintsOn') c.settings.hints = v ? 'hint' : 'answer';
+    else c.settings[k] = v;
+    St.saveChild(c);
+  };
+  A.creset = (el) => confirmBox('Reset all progress for this child? This cannot be undone.', () => { St.data.prog[el.dataset.c] = E.newProgress(); St.saveProg(el.dataset.c); toast('Progress reset.'); go('parent', { tab: el.dataset.c }); });
+  A.cremove = (el) => confirmBox('Remove this child from the app?', () => { St.removeChild(el.dataset.c); go('parent', { tab: (fam().children[0] || {}).id || 'family' }); });
+
+  function familyPanel() {
+    const cfg = St.config(), u = St.sync.user;
+    const voices = tts.voices || [];
+    return `<div class="panel"><h3>Children</h3>${fam().children.map((c) => `<div class="row" style="padding:6px 0"><span style="font-size:30px">${c.avatar}</span><b>${esc(c.name)}</b><span class="pill">${TT.yearName(TT.childYear(c))}</span><div class="spacer"></div><button class="btn small" data-a="csettings" data-c="${c.id}">Settings</button></div>`).join('')}<button class="btn blue" data-a="addchild" style="margin-top:10px">+ Add a child</button></div>
+      <div class="panel"><h3>Sync across devices</h3>${!cfg ? '<p>Sync is not set up yet, so progress is saved on this device only. Use the setup guide to connect a free Firebase account.</p>' : u ? `<p><span class="syncdot ${St.sync.status}"></span> Signed in as <b>${esc(u.email)}</b>. Progress syncs automatically.</p><p class="small muted">To set up another device, open this link on it once, then sign in:</p><div class="row"><input class="field" style="flex:1;padding:10px;border:2px solid var(--line);border-radius:10px;background:var(--card)" readonly value="${esc(St.setupLink())}" id="sl"><button class="btn small" data-a="copylink">Copy</button></div><p style="margin-top:12px"><button class="btn small ghost" data-a="signout">Sign out on this device</button></p>` : `<p>Sync is set up but this device is not signed in.</p><button class="btn blue" data-a="gosignin">Sign in</button>`}</div>
+      <div class="panel"><h3>Read-aloud voice</h3>${tts.ok ? `<div class="field"><label for="vv">Voice</label><select id="vv">${voices.map((v) => `<option value="${esc(v.voiceURI)}" ${tts.voice && tts.voice.voiceURI === v.voiceURI ? 'selected' : ''}>${esc(v.name)} (${esc(v.lang)})</option>`).join('') || '<option>Default</option>'}</select></div><div class="field"><label for="vr">Speed</label><select id="vr">${[[0.7, 'Slow'], [0.85, 'A bit slow'], [0.9, 'Normal'], [1.05, 'A bit fast']].map(([r, l]) => `<option value="${r}" ${Number(fam().voice.rate) === r ? 'selected' : ''}>${l}</option>`).join('')}</select></div><button class="btn small" data-a="voicetest">▶ Test the voice</button>` : '<p>This browser cannot read aloud. Listening questions are switched off on this device.</p>'}</div>
+      <div class="panel"><h3>Grown-ups PIN</h3><button class="btn small" data-a="changepin">Change PIN</button></div>
+      <div class="panel"><h3>Backup</h3><p class="small muted">Save a copy of everyone's progress as a file, or load one back in. Loading a backup adds to the progress already here.</p><div class="row"><button class="btn small" data-a="backup">Download backup</button><label class="btn small">Load a backup<input type="file" accept=".json,application/json" id="bk" hidden></label></div></div>
+      <p class="small muted center">Learning Tutor · ${TT.skills.length} skills · ${TT.PASSAGES.length} reading passages</p>`;
+  }
+  AFTER.parent = () => {
+    const vv = document.getElementById('vv'), vr = document.getElementById('vr'), bk = document.getElementById('bk');
+    if (vv) vv.onchange = () => { fam().voice.uri = vv.value; St.saveFamily(); tts.load(); };
+    if (vr) vr.onchange = () => { fam().voice.rate = Number(vr.value); St.saveFamily(); };
+    if (bk) bk.onchange = async () => { const f = bk.files[0]; if (!f) return; try { St.importJSON(await f.text()); toast('Backup loaded.'); render(); } catch (e) { toast(e.message); } };
+  };
+  A.voicetest = () => tts.speak('Hello! I am Pip. Which word do you hear? Ship.');
+  A.addchild = () => go('setup', { step: 2 });
+  A.changepin = () => { UI.afterPin = () => go('parent', { tab: 'family' }); go('setup', { step: 1 }); };
+  A.copylink = () => { const i = document.getElementById('sl'); try { navigator.clipboard.writeText(i.value).then(() => toast('Link copied.')); } catch (e) { i.select(); } };
+  A.signout = () => confirmBox('Sign out on this device? Progress stays saved in your family account.', async () => { await St.signOut(); go('signin'); });
+  A.gosignin = () => go('signin');
+  A.backup = () => { const blob = new Blob([St.exportJSON()], { type: 'application/json' }); const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `learning-tutor-backup-${E.dayKey(now())}.json`; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); };
+
+  /* ---------------- events ---------------- */
+  app.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-a]');
+    if (!el || el.disabled) return;
+    const f = A[el.dataset.a];
+    if (f) { if (el.tagName !== 'INPUT') e.preventDefault(); f(el, e); }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (UI.view !== 'play' && UI.view !== 'test') return;
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+    const q = curQ(); if (!q) return;
+    if (q.type === 'number') {
+      if (/^[0-9]$/.test(e.key)) A.nkey({ dataset: { v: e.key } });
+      else if (e.key === 'Backspace') A.nkey({ dataset: { v: '⌫' } });
+      else if (e.key === '.' && q.decimal) A.nkey({ dataset: { v: '.' } });
+      else if (e.key === '-' && q.neg) A.nkey({ dataset: { v: '−' } });
+      else if (e.key === 'Enter') { UI.ses.st.next ? A.next() : A.ncheck(); }
+    } else if (q.type === 'choice' && /^[1-9]$/.test(e.key)) { const o = q.options[Number(e.key) - 1]; if (o && !UI.ses.st.lock) A.choose({ dataset: { k: o.k } }); }
+    else if (e.key === 'Enter' && UI.ses.st.next) A.next();
+  });
+  St.on('remote', () => { if (['profiles', 'home', 'parent', 'stickers', 'tests'].includes(UI.view)) render(); });
+  St.on('sync', () => { const d = document.querySelector('.syncdot'); if (d && ['profiles', 'parent'].includes(UI.view)) render(); });
+  St.on('auth', (u) => { if (!u && St.config() && !UI.localOnly) go('signin'); else if (u && (UI.view === 'signin' || UI.view === 'boot')) routeStart(); });
+  St.on('storageError', () => toast('This device is out of storage space, so progress may not save.'));
+
+  function routeStart() {
+    if (!fam().pin) return go('setup', { step: 1 });
+    if (!fam().children.length) return go('setup', { step: 2 });
+    go('profiles');
+  }
+  async function start() {
+    if (St.config() && !UI.localOnly) {
+      go('boot');
+      const ok = await St.startSync();
+      if (ok && !St.sync.user) return go('signin');
+      return routeStart();
+    }
+    routeStart();
+  }
+  UI.boot = function () {
+    St.init();
+    tts.load();
+    St.readSetupLink();
+    try { UI.localOnly = sessionStorage.getItem('tutor.local') === '1'; } catch (e) {}
+    start();
+  };
+})();
