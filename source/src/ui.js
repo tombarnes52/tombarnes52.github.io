@@ -1,6 +1,6 @@
 /* ui.js — screens and interaction */
 (function () {
-  const TT = window.TT, E = TT.engine, St = TT.store, esc = TT.esc;
+  const TT = window.TT, E = TT.engine, St = TT.store, esc = TT.esc, W = TT.weekly;
   const app = document.getElementById('app');
   const UI = (TT.ui = { view: 'boot', p: {} });
   const AVATARS = ['🦊', '🐼', '🐯', '🐸', '🐨', '🦁', '🐙', '🦄', '🐧', '🐢', '🐰', '🐶', '🦉', '🐳'];
@@ -175,6 +175,7 @@
     return `${top(back('profiles'), `${c.avatar} ${esc(c.name)}`, `<span class="chip">⭐ ${stars}</span>`)}<div class="wrap">
       <div class="hero">${TT.S.pip(todayN ? 'happy' : '')}<div class="speech">${todayN ? `Brilliant, ${esc(c.name)}! You've done ${todayN} today. Want to do another?` : streak > 1 ? `${streak} days in a row! Let's keep it going.` : `Hi ${esc(c.name)}! Ready to learn something new?`}</div></div>
       <button class="btn primary big" data-a="practise">▶ Start today's practice</button>
+      ${c.wk && c.wk.words && c.wk.words.length ? (() => { const sm = W.summary(pr, c.wk), when = W.whenText(c.wk, now()); return `<button class="btn big wkbtn" data-a="wk">📝 This week's spellings<span class="small">${sm.learnt} of ${sm.total} learnt${when ? ' · ' + when : ''}</span></button>`; })() : ''}
       <div class="statrow"><span class="stat">⭐ <b>${stars}</b> stars</span><span class="stat">🔥 <b>${streak}</b> day streak</span><span class="stat">🎁 <b>${Math.floor(stars / E.STICKER_EVERY)}</b> stickers</span></div>
       <h2>Pick a subject</h2><div class="tiles">${tiles}
       ${tests.length ? `<button class="tile" style="background:var(--c-tests)" data-a="tests"><span class="ic">✎</span><span><span class="nm">Practice tests</span><br><span class="lv">${tests.length} available</span></span></button>` : ''}
@@ -230,12 +231,12 @@
       return `<div class="answerbox">${q.prefix ? `<span>${esc(q.prefix)}</span>` : ''}<span id="nv">${v ? esc(v) : '<span class="ph">?</span>'}</span>${q.unit ? `<span class="muted" style="font-size:26px">${esc(q.unit)}</span>` : ''}</div>
         <div class="keypad">${keys.map((k) => (k ? `<button class="k" data-a="nkey" data-v="${k}" ${S.lock ? 'disabled' : ''}>${k}</button>` : '<span></span>')).join('')}<button class="k go" data-a="ncheck" ${S.lock ? 'disabled' : ''}>${UI.ses && UI.ses.kind === 'test' ? 'Save answer' : 'Check ✓'}</button></div>`;
     }
-    if (q.type === 'text') return `<input class="textin" id="ti" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" value="${esc(S.v || '')}" ${S.lock ? 'disabled' : ''} aria-label="Your answer"><div class="actions"><button class="btn primary" data-a="tcheck" ${S.lock ? 'disabled' : ''}>${UI.ses && UI.ses.kind === 'test' ? 'Save answer' : 'Check ✓'}</button></div>`;
+    if (q.type === 'text') return `<input class="textin" id="ti" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" value="${esc(S.v || '')}" ${S.lock ? 'disabled' : ''} aria-label="Your answer"><div class="actions"><button class="btn primary" data-a="tcheck" ${S.lock ? 'disabled' : ''}>${UI.ses && (UI.ses.kind === 'test' || UI.ses.mock) ? 'Save answer' : 'Check ✓'}</button></div>`;
     if (q.type === 'tiles') {
       const used = S.used || [];
       return `<div class="built">${used.map((ti, j) => `<button class="ltile" data-a="untile" data-j="${j}" ${S.lock ? 'disabled' : ''}>${esc(q.tiles[ti])}</button>`).join('')}</div>
         <div class="tilepool">${q.tiles.map((t, ti) => `<button class="ltile ${used.includes(ti) ? 'used' : ''}" data-a="tile" data-t="${ti}" ${S.lock ? 'disabled' : ''}>${esc(t)}</button>`).join('')}</div>
-        <div class="actions"><button class="btn" data-a="tileclear" ${S.lock ? 'disabled' : ''}>Start again</button><button class="btn primary" data-a="tilecheck" ${S.lock || !used.length ? 'disabled' : ''}>Check ✓</button></div>`;
+        <div class="actions"><button class="btn" data-a="tileclear" ${S.lock ? 'disabled' : ''}>Start again</button><button class="btn primary" data-a="tilecheck" ${S.lock || !used.length ? 'disabled' : ''}>${UI.ses && UI.ses.mock ? 'Save answer' : 'Check ✓'}</button></div>`;
     }
     if (q.type === 'order') {
       const used = S.used || [];
@@ -283,6 +284,7 @@
 
   const PRAISE = ['Brilliant!', 'Well done!', 'Super!', 'Fantastic!', 'You got it!', 'Great thinking!', 'Amazing!', 'Spot on!'];
   function submit(resp, el) {
+    if (UI.ses.kind === 'weekly') return wkSubmit(resp);
     const s = UI.ses, it = s.items[s.i], q = it.q, st = s.st, c = kid();
     if (st.lock) return;
     const ok = TT.check(q, resp);
@@ -329,10 +331,11 @@
   }
   A.next = () => {
     const s = UI.ses; clearTimeout(s.adv);
+    if (s.kind === 'weekly') return wkNext();
     if (s.i + 1 >= s.items.length) return finishSession();
     s.i++; s.tries = 0; s.st = {}; render(); window.scrollTo(0, 0);
   };
-  A.quit = () => { const s = UI.ses; clearTimeout(s && s.adv); if (s && s.kind === 'test') return confirmBox('Stop this test? It will not be saved.', () => { clearInterval(s.timer); go('tests'); }, () => {}); if (s && s.answered) finishSession(); else go('home'); };
+  A.quit = () => { const s = UI.ses; clearTimeout(s && s.adv); if (s && s.kind === 'weekly') { if (s.mock) return confirmBox('Stop the practice test? Your score will not be saved.', () => go('wk'), () => {}); return s.answered ? wkFinish() : go('wk'); } if (s && s.kind === 'test') return confirmBox('Stop this test? It will not be saved.', () => { clearInterval(s.timer); go('tests'); }, () => {}); if (s && s.answered) finishSession(); else go('home'); };
   function finishSession() {
     const s = UI.ses, c = kid(), pr = prog(), t = now();
     const bonus = s.levelUps.length * 3 + s.jumps.length * 5;
@@ -356,6 +359,127 @@
       ${s.jumps.length ? `<h3>You jumped ahead in:</h3><ul class="levelups">${s.jumps.map((j) => `<li>🚀 ${esc(j)}</li>`).join('')}</ul>` : ''}
       ${s.levelUps.length ? `<h3>You levelled up in:</h3><ul class="levelups">${s.levelUps.map((id) => `<li>⭐ ${esc(TT.skillById[id].title.replace(/ \(set.*$/, ''))}</li>`).join('')}</ul>` : ''}
       <div class="actions"><button class="btn primary big" style="max-width:420px" data-a="home">Back home</button></div></div>`;
+  };
+
+  /* ---------------- weekly spellings (the school's list) ---------------- */
+  A.wk = () => go('wk');
+  VIEWS.wk = () => {
+    const c = kid(); if (!c) return VIEWS.profiles();
+    const L = c.wk, pr = prog();
+    if (!L || !L.words || !L.words.length) return `${top(back(), "This week's spellings")}<div class="wrap"><div class="hero">${TT.S.pip()}<div class="speech">No spellings yet. Ask a grown-up to add this week's words.</div></div></div>`;
+    const sm = W.summary(pr, L), when = W.whenText(L, now());
+    const msg = sm.learnt === sm.total ? `You know all ${sm.total} words! Try a practice test to be sure.` : sm.learnt ? `You've learnt ${sm.learnt} of your ${sm.total} words. Keep going!` : sm.started ? 'Great start! A little practice each day turns your words into stars ⭐' : `You have ${sm.total} words to learn this week. Let's start!`;
+    return `${top(back(), "This week's spellings", when ? `<span class="chip">${when}</span>` : '')}<div class="wrap">
+      <div class="hero">${TT.S.pip(sm.learnt === sm.total ? 'happy' : '')}<div class="speech">${msg}</div></div>
+      <button class="btn primary big" data-a="wkgo">▶ Practise my words</button>
+      ${tts.ok ? '<button class="btn blue big" data-a="wktest" style="margin-top:12px">✎ Practice test</button>' : '<div class="banner">Practice tests need read-aloud, which this browser cannot do. A grown-up can read the words out instead.</div>'}
+      ${sm.last ? `<p class="center muted" style="margin-top:12px">Last practice test: <b>${sm.last.score} out of ${sm.last.max}</b> on ${fmtDate(sm.last.t)}.</p>` : ''}
+      <h2>My words</h2>${tts.ok ? '<p class="small muted">Tap a word to hear it.</p>' : ''}
+      <div class="wklist">${sm.words.map((x) => `<button class="wkw ${x.learnt ? 'got' : ''}" data-a="wksay" data-w="${esc(x.w)}"><span>${esc(x.w)}</span><span class="st">${x.learnt ? '⭐' : ''}</span></button>`).join('')}</div></div>`;
+  };
+  A.wksay = (el) => { const c = kid(), x = ((c.wk || {}).words || []).find((y) => y.w === el.dataset.w); if (x) tts.speak(`${x.w}. ${W.sentence(x)}`); };
+  A.wkgo = () => wkStart(false);
+  A.wktest = () => wkStart(true);
+  function wkStart(mock) {
+    const c = kid(), pr = prog(), r = TT.R(), y = TT.childYear(c);
+    const items = mock ? W.buildTest(c, r) : W.buildPractice(c, pr, r);
+    if (!items.length) return toast('No words to practise yet!');
+    UI.ses = { id: TT.uid(), kind: 'weekly', mock, items, i: 0, start: now(), stars: 0, correct: 0, answered: 0, tries: 0, st: {}, r, ans: [], ctx: { year: y, typing: !!c.settings.typing, noAudio: !tts.ok, mock } };
+    go('wplay');
+  }
+  VIEWS.wplay = () => {
+    const s = UI.ses, it = s.items[s.i], st = s.st;
+    if (!it.q) it.q = W.question(s.r, it, W.modeFor(prog(), it, s.ctx), s.ctx);
+    const q = it.q;
+    const lab = s.mock ? `Practice test · word ${s.i + 1} of ${s.items.length}` : it.old ? 'From last week' : q.mode === 'look' ? 'Look, cover, write' : it.pre ? 'New word: have a go!' : "This week's spellings";
+    const fb = st.fb ? `<div class="fb ${st.fb.k}">${st.fb.h}</div>` : '';
+    let body;
+    if (q.peek && !st.hidden) body = `<div class="qprompt">${tts.ok ? '<button class="say" data-a="say" aria-label="Say the word">🔊</button>' : ''}<div>Look carefully at this word. Say each letter. Then hide it and write it.</div></div><div class="qbig wkbig">${esc(q.answer)}</div>${q.sub ? `<div class="qsub">${esc(q.sub)}</div>` : ''}<div class="actions"><button class="btn primary big" data-a="wkhide">I'm ready: hide it</button></div>`;
+    else body = qBody(q.peek ? Object.assign({}, q, { prompt: 'Now write it from memory.' }) : q) + `<div id="aa">${answerArea(q, st)}</div>${q.peek && !st.lock ? '<p class="center"><button class="link" data-a="wkpeek">Show me the word again</button></p>' : ''}`;
+    return `<header class="top"><div class="in qtop"><button class="iconbtn" data-a="quit" aria-label="Stop">✕</button><div class="prog"><i style="width:${pct(s.i, s.items.length)}%"></i></div><span class="chip">${s.mock ? '✎ Test' : '⭐ ' + s.stars}</span></div></header>
+      <div class="wrap"><div class="qcard"><span class="qtag" style="background:var(--c-spelling)">${lab}</span>${body}${fb}${st.next ? '<div class="actions"><button class="btn primary big" data-a="next">Next →</button></div>' : ''}</div></div>`;
+  };
+  AFTER.wplay = () => {
+    const s = UI.ses, q = s.items[s.i].q, st = s.st;
+    if (!st.spoken) { st.spoken = true; if (tts.ok) tts.speak(q.peek ? q.answer : q.say); }
+    const ti = document.getElementById('ti');
+    if (ti && !st.lock) { ti.focus(); ti.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); A.tcheck(); } }; ti.oninput = () => (st.v = ti.value); }
+  };
+  A.wkhide = () => { UI.ses.st.hidden = true; render(); };
+  A.wkpeek = () => { const st = UI.ses.st; st.hidden = false; st.peeks = (st.peeks || 0) + 1; st.v = ''; st.used = []; render(); };
+  function wkSubmit(resp) {
+    const s = UI.ses, it = s.items[s.i], q = it.q, st = s.st, c = kid(), pr = prog();
+    if (st.lock) return;
+    const ok = TT.check(q, resp);
+    const given = q.type === 'choice' ? (q.options.find((o) => o.k === resp) || {}).t || '' : Array.isArray(resp) ? resp.join('') : String(resp || '');
+    if (s.mock) {
+      s.ans[s.i] = { w: it.w, given, ok }; s.answered++; if (ok) s.correct++;
+      W.log(pr, it, ok ? 1 : 0, 'test'); St.saveProg(c.id);
+      return wkNext();
+    }
+    if (ok) {
+      const score = s.tries === 0 && !st.peeks ? 1 : 0.5;
+      W.log(pr, it, score, q.mode); s.answered++;
+      if (score === 1) { s.stars++; s.correct++; starPop(); }
+      st.lock = true; if (q.type === 'choice') { st.sel = resp; st.reveal = true; }
+      st.fb = { k: 'good', h: `<b class="fbh">${PRAISE[Math.floor(Math.random() * PRAISE.length)]}</b>${score === 1 ? '' : 'You got there.'}` };
+      St.saveProg(c.id); render();
+      if (c.settings.autoRead && tts.ok) tts.speak(plain(st.fb.h));
+      clearTimeout(s.adv); s.adv = setTimeout(() => { if (UI.view === 'wplay' && UI.ses === s) A.next(); }, 1200);
+      return;
+    }
+    if (s.tries === 0 && c.settings.hints !== 'answer' && !it.pre) {
+      s.tries = 1;
+      if (q.type === 'choice') st.wrong = (st.wrong || []).concat(resp);
+      if (q.type === 'text') st.v = '';
+      if (q.type === 'tiles') st.used = [];
+      st.fb = { k: 'hint', h: `<b class="fbh">Nearly! Try again.</b>${esc(q.hint || '')}` };
+      render();
+      const card = document.querySelector('.qcard'); card && card.classList.add('shake');
+      if (tts.ok && q.mode !== 'choose') tts.speak('Nearly. Try again. ' + it.w);
+      return;
+    }
+    W.log(pr, it, 0, q.mode); s.answered++; St.saveProg(c.id);
+    st.lock = true; st.reveal = true; st.next = true;
+    if (q.type === 'choice') st.wrong = (st.wrong || []).concat(resp);
+    const d = W.diff(given, q.answer), marked = d.some((x) => !x.ok) && given;
+    st.fb = { k: 'bad', h: `<b class="fbh">It's spelt <span class="wkans">${d.map((x) => (x.ok || !given ? esc(x.ch) : `<mark>${esc(x.ch)}</mark>`)).join('')}</span></b>${given ? `You wrote "${esc(given)}". ` : ''}${marked ? 'The tricky letters are highlighted. ' : ''}${it.pre ? "Let's learn this one." : "We'll come back to this word in a minute."}` };
+    if ((it.rq || 0) < 2) s.items.splice(Math.min(s.items.length, s.i + 3), 0, { w: it.w, s: it.s, l: it.l, old: it.old, rq: (it.rq || 0) + 1, force: 'look' });
+    render();
+    if (tts.ok) tts.speak(`${it.w} is spelt: ${it.w.split('').join(', ')}.`);
+  }
+  function wkNext() {
+    const s = UI.ses; clearTimeout(s.adv);
+    if (s.i + 1 >= s.items.length) return wkFinish();
+    s.i++; s.tries = 0; s.st = {}; render(); window.scrollTo(0, 0);
+  }
+  function wkFinish() {
+    const s = UI.ses, c = kid(), pr = prog(), t = now();
+    if (s.done) return go('wdone');
+    s.done = true;
+    const before = E.stars(pr);
+    if (s.mock) {
+      const score = s.ans.filter((a) => a && a.ok).length, max = s.items.length;
+      pr.tests.push({ id: s.id, test: W.TEST_ID, l: c.wk ? c.wk.id : '', t: s.start, u: t, secs: Math.round((t - s.start) / 1000), score, max, by: {}, st: score, words: s.ans.map((a) => (a ? [a.w, a.ok ? 1 : 0, a.ok ? '' : String(a.given).slice(0, 30)] : null)).filter(Boolean) });
+    }
+    pr.sessions.push({ id: s.id + (s.mock ? 't' : ''), d: E.dayKey(s.start), t: s.start, u: t, ms: t - s.start, n: s.answered, c: s.correct, st: s.mock ? 0 : s.stars, subj: 'spelling', lv: [], jp: [], wk: 1 });
+    St.saveProg(c.id); St.flush();
+    const after = E.stars(pr);
+    s.newSticker = Math.floor(after / E.STICKER_EVERY) > Math.floor(before / E.STICKER_EVERY) ? E.STICKERS[(Math.floor(after / E.STICKER_EVERY) - 1) % E.STICKERS.length] : null;
+    go('wdone');
+    if (s.newSticker || (s.mock && s.correct === s.items.length)) confetti();
+  }
+  VIEWS.wdone = () => {
+    const s = UI.ses, c = kid(), sm = c.wk ? W.summary(prog(), c.wk) : null;
+    const sticker = s.newSticker ? `<div class="banner" style="font-size:20px">You earned a new sticker! <span style="font-size:44px">${s.newSticker}</span></div>` : '';
+    const backBtn = '<div class="actions"><button class="btn primary big" style="max-width:420px" data-a="wk">Back to my spellings</button></div>';
+    if (s.mock) {
+      const sc = s.correct, max = s.items.length;
+      return `${top('', 'Practice test')}<div class="wrap"><div class="done">${TT.S.pip('happy')}<h1>${sc} out of ${max}</h1><p class="muted">${sc === max ? 'Every word right. Brilliant!' : sc >= max * 0.7 ? 'Great work! Practise the ones you missed.' : 'Good try! Practising will help these words stick.'}</p>${sticker}</div>
+        <div class="panel"><h3>Your words</h3><ul class="review">${s.ans.filter(Boolean).map((a) => `<li><span class="${a.ok ? 'ok' : 'no'}">${a.ok ? '✓' : '✗'}</span> <b>${esc(a.w)}</b>${a.ok ? '' : `<br><span class="muted">You wrote: ${esc(a.given || '(nothing)')}</span>`}</li>`).join('')}</ul></div>${backBtn}</div>`;
+    }
+    return `${top('', 'All done!')}<div class="wrap done">${TT.S.pip('happy')}<h1>Great work, ${esc(c.name)}!</h1><div class="bigstars">⭐ ${s.stars}</div>
+      <p class="muted">${s.correct} out of ${s.answered} right first time.${sm ? (sm.learnt ? ` You know ${sm.learnt} of your ${sm.total} words now${sm.learnt === sm.total ? '. Amazing!' : '.'}` : ' Practise again tomorrow and your words will start turning into stars.') : ''}</p>${sticker}${backBtn}</div>`;
   };
 
   /* ---------------- tests ---------------- */
@@ -533,6 +657,7 @@
       <div class="banner blue" style="font-size:17px">${summary}</div>
       <h3>Last 8 weeks</h3><div class="chartwrap">${chart}</div><p class="small muted"><span class="key-sw" style="background:${COL.maths}"></span> skills moved up each week <span class="key-sw" style="background:var(--coral)"></span> % right first time</p>
       ${ckTxt ? `<p class="small muted">Last check-ins: ${ckTxt}. Every topic area gets a short check-in every two weeks: two harder questions, and if both are right first time the app jumps ahead.</p>` : ''}</div>
+      ${wkPanel(c)}
       ${strug.length ? `<div class="panel"><h3>Finding these hard</h3><p class="small muted">The app has stepped back to easier work in these areas. Doing a few together can really help.</p><ul class="list">${strug.slice(0, 8).map((x) => `<li><b>${esc(x.s.title)}</b> <span class="muted">· ${TT.subjectById[x.s.subj].short}, ${TT.yearName(x.s.y)} · ${Math.round(x.mean * 100)}% recently</span></li>`).join('')}</ul></div>` : ''}
       ${rep14.jumps.length || rep14.nearly.length || rep14.slow.length || rep14.downs.length ? `<div class="panel"><h3>What's changing</h3>
         ${rep14.jumps.length ? `<h4>Jumped ahead after a check-in</h4><ul class="list">${rep14.jumps.slice(-6).reverse().map((j) => `<li>🚀 ${esc(j.strand)} <span class="muted">· now on ${title(TT.skillById[j.s])} · ${fmtDate(j.t)}</span></li>`).join('')}</ul>` : ''}
@@ -545,6 +670,37 @@
       <div class="panel"><h3>Practice tests and writing</h3>${tests.length ? `<ul class="list">${tests.map((t) => `<li><b>${esc((TT.testById[t.test] || {}).name || t.test)}</b>: ${t.score}/${t.max} (${pct(t.score, t.max)}%) <span class="muted">· ${fmtDate(t.t)}${t.lvl ? ` · level ${t.lvl}` : ''}</span></li>`).join('')}</ul>` : '<p class="muted">No tests yet.</p>'}
       ${pr.writing.length ? `<h4>Writing notes</h4><ul class="list">${pr.writing.slice(-5).reverse().map((w) => `<li>${w.score}/${w.of} · ${fmtDate(w.t)}${w.note ? ` · <i>${esc(w.note)}</i>` : ''}</li>`).join('')}</ul>` : ''}</div>`;
   }
+  function wkPanel(c) {
+    const pr = St.prog(c.id), L = c.wk, editing = UI.p.wkEdit === c.id, mode = UI.p.wkMode;
+    if (editing || !L) {
+      const keep = editing && L && mode === 'edit';
+      const day = L ? L.day : 5;
+      return `<div class="panel"><h3>${keep ? 'Edit this week\'s spellings' : L ? 'New week\'s spellings' : 'Weekly spellings from school'}</h3>
+        <p class="small muted">Type or paste the words, one per line (commas are fine too). ${esc(c.name)} gets a "This week's spellings" button with practice and a practice test. Sentences come from the app's word list when it has one; to give your own, put it after a colon, for example <i>because: I stayed in because it rained.</i></p>
+        <div class="field"><label for="wkt">Words for ${esc(c.name)}</label><textarea id="wkt" rows="8" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" placeholder="because&#10;friend&#10;people">${keep ? esc(W.format(L.words)) : ''}</textarea></div>
+        <div class="field"><label for="wkd">Test day</label><select id="wkd">${W.DAYS.map((d, i) => `<option value="${i}" ${day === i ? 'selected' : ''}>${i ? d : 'No set day'}</option>`).join('')}</select></div>
+        <p class="err" id="wkerr"></p>
+        <div class="row"><button class="btn primary" data-a="wksave" data-c="${c.id}">Save words</button>${L ? '<button class="btn" data-a="wkcancel">Cancel</button>' : ''}</div>
+        ${L && !keep ? '<p class="small muted" style="margin-top:10px">Last week\'s list is kept, and any words not yet learnt from it come up again in practice.</p>' : ''}</div>`;
+    }
+    const sm = W.summary(pr, L), when = W.whenText(L, now()), old = (c.wkOld || []).slice(0, 4);
+    return `<div class="panel"><div class="row"><h3 style="margin:0">Weekly spellings</h3><div class="spacer"></div><button class="btn small" data-a="wkedit" data-c="${c.id}" data-m="edit">Edit</button><button class="btn small blue" data-a="wkedit" data-c="${c.id}" data-m="new">New week's words</button></div>
+      <p class="small muted">Set on ${fmtDate(L.set)}${when ? ' · ' + when.replace(/^Test/, 'test') : ''} · <b>${sm.learnt} of ${sm.total} learnt</b>${sm.last ? ` · last practice test <b>${sm.last.score}/${sm.last.max}</b>` : ''}</p>
+      <div class="wkgrid">${sm.words.map((x) => `<div class="wkg ${x.learnt ? 'got' : x.n ? 'mid' : ''}"><b>${esc(x.w)}</b><span class="small muted">${x.learnt ? 'Learnt ✓' : x.n ? `${x.first} of ${x.n} right first time` : 'Not tried yet'}</span></div>`).join('')}</div>
+      <p class="small muted">A word counts as learnt once it has been spelt right first time, from listening only, twice in a row.</p>
+      ${sm.tests.length ? `<h4>Practice tests</h4><ul class="list">${sm.tests.slice(-5).reverse().map((t) => `<li><b>${t.score}/${t.max}</b> <span class="muted">· ${fmtDate(t.t)}${(t.words || []).some((w) => !w[1]) ? ` · missed: ${(t.words || []).filter((w) => !w[1]).map((w) => `${esc(w[0])}${w[2] ? ` (wrote "${esc(w[2])}")` : ''}`).join(', ')}` : ''}</span></li>`).join('')}</ul>` : ''}
+      ${old.length ? `<h4>Earlier weeks</h4><ul class="list">${old.map((o) => { const os = W.summary(pr, o), tricky = os.words.filter((x) => !x.learnt).map((x) => esc(x.w)); return `<li>${fmtDate(o.set)}: ${os.learnt} of ${os.total} learnt${os.best ? ` · best practice test ${os.best.score}/${os.best.max}` : ''}${tricky.length ? ` <span class="muted">· not learnt yet: ${tricky.slice(0, 8).join(', ')}${tricky.length > 8 ? '…' : ''}</span>` : ''}</li>`; }).join('')}</ul>` : ''}</div>`;
+  }
+  A.wkedit = (el) => { UI.p.wkEdit = el.dataset.c; UI.p.wkMode = el.dataset.m; render(); const t = document.getElementById('wkt'); if (t) { t.scrollIntoView({ block: 'center' }); t.focus(); } };
+  A.wkcancel = () => { UI.p.wkEdit = null; render(); };
+  A.wksave = (el) => {
+    const c = St.child(el.dataset.c), words = W.parse(document.getElementById('wkt').value), day = Number(document.getElementById('wkd').value);
+    if (!words.length) { document.getElementById('wkerr').textContent = 'Type at least one word.'; return; }
+    if (c.wk && UI.p.wkEdit === c.id && UI.p.wkMode === 'edit') { c.wk.words = words; c.wk.day = day; }
+    else { if (c.wk) c.wkOld = [c.wk].concat(c.wkOld || []).slice(0, 10); c.wk = { id: TT.uid(), set: now(), words, day }; }
+    St.saveChild(c); UI.p.wkEdit = null;
+    toast(`Saved ${words.length} word${words.length === 1 ? '' : 's'} for ${c.name}.`); render();
+  };
   A.skilltoggle = (el) => { const pr = St.prog(el.dataset.c), k = el.dataset.k, r = pr.sk[k]; if (E.isM(r)) { r.s = 'L'; r.h = []; r.pl = false; } else { pr.sk[k] = Object.assign(r || { n: 0, h: [], ss: 0, ok: 0 }, { s: 'M', pl: true, m: now(), rv: 0, due: now() + 3 * 864e5, t: now() }); } St.saveProg(el.dataset.c); const open = [...document.querySelectorAll('details.subj')].map((d) => d.open); render(); document.querySelectorAll('details.subj').forEach((d, i) => (d.open = open[i])); };
   A.csettings = (el) => go('csettings', { id: el.dataset.c });
   VIEWS.csettings = () => {
@@ -611,7 +767,7 @@
     if (f) { if (el.tagName !== 'INPUT') e.preventDefault(); f(el, e); }
   });
   document.addEventListener('keydown', (e) => {
-    if (UI.view !== 'play' && UI.view !== 'test') return;
+    if (UI.view !== 'play' && UI.view !== 'test' && UI.view !== 'wplay') return;
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
     const q = curQ(); if (!q) return;
     if (q.type === 'number') {
@@ -623,8 +779,10 @@
     } else if (q.type === 'choice' && /^[1-9]$/.test(e.key)) { const o = q.options[Number(e.key) - 1]; if (o && !UI.ses.st.lock) A.choose({ dataset: { k: o.k } }); }
     else if (e.key === 'Enter' && UI.ses.st.next) A.next();
   });
-  St.on('remote', () => { if (['profiles', 'home', 'parent', 'stickers', 'tests'].includes(UI.view)) render(); });
-  St.on('sync', () => { const d = document.querySelector('.syncdot'); if (d && ['profiles', 'parent'].includes(UI.view)) render(); });
+  // don't redraw the grown-ups page while a spelling list is being typed in
+  const typing = () => UI.view === 'parent' && UI.p.wkEdit && document.getElementById('wkt');
+  St.on('remote', () => { if (['profiles', 'home', 'parent', 'stickers', 'tests', 'wk'].includes(UI.view) && !typing()) render(); });
+  St.on('sync', () => { const d = document.querySelector('.syncdot'); if (d && ['profiles', 'parent'].includes(UI.view) && !typing()) render(); });
   St.on('auth', (u) => { if (!u && St.config() && !UI.localOnly) go('signin'); else if (u && (UI.view === 'signin' || UI.view === 'boot')) routeStart(); });
   St.on('storageError', () => toast('This device is out of storage space, so progress may not save.'));
 

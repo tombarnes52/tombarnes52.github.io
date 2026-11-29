@@ -264,7 +264,7 @@ svg.nvr { width: 74px; height: 74px; background: var(--card); border: 2px solid 
 .list li { padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 16px; }
 .field { display: grid; gap: 6px; margin: 0 0 14px; }
 .field label { font: 600 16px var(--fh); }
-.field input, .field select { font-size: 18px; padding: 12px 14px; border: 2px solid var(--line); border-radius: 12px; background: var(--card); min-height: 50px; }
+.field input, .field select, .field textarea { font-size: 18px; padding: 12px 14px; border: 2px solid var(--line); border-radius: 12px; background: var(--card); min-height: 50px; }
 .switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); font-size: 17px; }
 .switch input { width: 54px; height: 30px; appearance: none; background: var(--line); border-radius: 999px; position: relative; flex: none; cursor: pointer; }
 .switch input::after { content: ''; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; transition: left .2s; }
@@ -302,3 +302,20 @@ svg.nvr { width: 74px; height: 74px; background: var(--card); border: 2px solid 
 .chartwrap { max-width: 480px; } .wkchart { width: 100%; height: auto; }
 .key-sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin: 0 4px 0 8px; }
 .pill.up { background: var(--goodSoft); color: var(--good); }
+
+/* weekly spellings */
+.field textarea { font-family: var(--fb); line-height: 1.5; resize: vertical; color: var(--ink); }
+.btn.wkbtn { margin-top: 12px; background: var(--c-spelling); color: #fff; flex-direction: column; gap: 2px; }
+.btn.wkbtn .small { font-family: var(--fb); font-size: 16px; font-weight: 400; opacity: .95; }
+.wklist { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 10px; margin: 10px 0 24px; }
+.wkw { border: 2px solid var(--line); background: var(--card); color: var(--ink); border-radius: 14px; padding: 12px 14px; min-height: 56px; font: 600 22px var(--fb); display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.wkw.got { border-color: var(--good); background: var(--goodSoft); }
+.wkw .st { font-size: 18px; }
+.qbig.wkbig { font-size: clamp(48px, 12vw, 84px); font-weight: 700; letter-spacing: .08em; color: var(--c-spelling); margin: 18px 0; }
+.wkans { font-family: var(--fb); font-size: 1.25em; letter-spacing: .06em; }
+.wkans mark { background: var(--sun); color: #1b2340; border-radius: 4px; padding: 0 2px; }
+.wkgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 130px), 1fr)); gap: 8px; margin: 10px 0; }
+.wkg { border: 2px solid var(--line); border-radius: 12px; padding: 8px 10px; display: grid; gap: 2px; }
+.wkg b { font-family: var(--fb); font-size: 18px; }
+.wkg.got { border-color: var(--good); background: var(--goodSoft); }
+.wkg.mid { border-color: var(--sun); }

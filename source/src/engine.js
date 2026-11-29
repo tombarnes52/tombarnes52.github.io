@@ -483,6 +483,7 @@
     out.ev = uni(a.ev, b.ev);
     if (out.ev.length > 400) out.ev = out.ev.slice(-400);
     out.snap = uni(a.snap, b.snap);
+    if (a.wa || b.wa) { out.wa = uni(a.wa, b.wa); if (out.wa.length > 3000) out.wa = out.wa.slice(-3000); }
     out.ck = {};
     for (const k of new Set(Object.keys(a.ck || {}).concat(Object.keys(b.ck || {})))) out.ck[k] = Math.max((a.ck || {})[k] || 0, (b.ck || {})[k] || 0);
     if (out.sessions.length > 2000) out.sessions = out.sessions.slice(-2000);

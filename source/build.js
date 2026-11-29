@@ -2,7 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const src = (f) => fs.readFileSync(path.join(__dirname, 'src', f), 'utf8');
-const ORDER = ['core.js', 'engine.js', 'maths.js', 'phonics.js', 'spelling.js', 'grammar.js', 'reading.js', 'reasoning.js', 'tests.js', 'store.js', 'ui.js'];
+const ORDER = ['core.js', 'engine.js', 'maths.js', 'phonics.js', 'spelling.js', 'grammar.js', 'reading.js', 'reasoning.js', 'tests.js', 'weekly.js', 'store.js', 'ui.js'];
 // The Firebase web config is public by design (security comes from the Firestore rules).
 // It is base64-wrapped only so code scanners don't mistake the API key for a leaked secret.
 let cfg = 'null';

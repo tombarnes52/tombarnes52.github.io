@@ -1,5 +1,5 @@
 // Simulates daily practice for several weeks to check adaptation, check-ins, fluency and reports
-const TT = require('./load')(['core.js', 'engine.js', 'maths.js', 'phonics.js', 'spelling.js', 'grammar.js', 'reading.js', 'reasoning.js', 'tests.js']);
+const TT = require('./load')(['core.js', 'engine.js', 'maths.js', 'phonics.js', 'spelling.js', 'grammar.js', 'reading.js', 'reasoning.js', 'tests.js', 'weekly.js']);
 const E = TT.engine, DAY = 864e5;
 function run(name, year, ability, speedMs, days) {
   const start = new Date('2026-12-01T16:00:00').getTime();

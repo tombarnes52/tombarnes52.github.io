@@ -4,7 +4,7 @@ This repository is the live site for a family's home tutoring app, served by Git
 
 ## Layout
 - `index.html`, `manifest.webmanifest`, `icon-*.png`, `.nojekyll`: the built site that GitHub Pages serves. Don't edit `index.html` by hand; rebuild it.
-- `source/src/`: the app's source. It's plain JS, concatenated in this order: core, engine, maths, phonics, spelling, grammar, reading, reasoning, tests, store, ui. `index.html` and `styles.css` are templates.
+- `source/src/`: the app's source. It's plain JS, concatenated in this order: core, engine, maths, phonics, spelling, grammar, reading, reasoning, tests, weekly, store, ui. `index.html` and `styles.css` are templates.
 - `source/build.js`: inlines everything into one `index.html`.
 - `source/firebase.json`: the public Firebase web config (project `learning-tutor-ea454`, Firestore in europe-west2).
 - `source/firestore.rules`: the rules that are live in the console (each family reads and writes only `families/{uid}` and its `kids` subcollection).
@@ -13,7 +13,8 @@ This repository is the live site for a family's home tutoring app, served by Git
   - `gen.js` exercises every question generator (env `N`, `ONLY`).
   - `sim.js` simulates three children through the levelling.
   - `sync.js` tests the merge logic.
-  - `ui.js` uses Playwright.
+  - `weekly.js` tests the weekly school spelling lists.
+  - `ui.js` and `ui-weekly.js` are Playwright walk-throughs. They need a local build served at http://localhost:8123, for example `OUT=/tmp/b node build.js && (cd /tmp/b && python3 -m http.server 8123)`.
 
 ## Adding content
 Skills are registered with `TT.skill({id, subj, strand, y, title, gen})` in the subject files.
@@ -21,11 +22,17 @@ Skills are registered with `TT.skill({id, subj, strand, y, title, gen})` in the 
 - Add new skills at the right year `y` within an existing strand, so levelling picks them up automatically.
 - Reading passages live in `TT.PASSAGES` (reading.js) and must be original writing.
 
+## Weekly spellings (weekly.js)
+- A grown-up types the school's list in the child's grown-ups tab. It is stored on the child as `c.wk = { id, set, day, words: [{ w, s? }] }`; previous lists go to `c.wkOld`.
+- Each attempt is logged to `prog.wa`, which the sync merge combines by id.
+- A word moves through look, cover, write, then choosing the spelling, then spelling it from listening. From Year 2 a new word starts with a "have a go". A word is learnt after two right-first-time spellings from listening.
+- Practice test results go to `prog.tests` with test id `wspell`.
+
 ## Build and deploy
 ```
 cd source
 FIREBASE_JSON="$(cat firebase.json)" OUT=.. node build.js
-node test/gen.js && node test/sim.js && node test/sync.js
+node test/gen.js && node test/sim.js && node test/sync.js && node test/weekly.js
 cd .. && git add -A && git commit -m "..." && git push origin main
 ```
 Pages republishes within a minute or two. Families' progress lives in Firestore and in each device's localStorage (`tutor.v1`), not in this repo, so deploys never touch it.
