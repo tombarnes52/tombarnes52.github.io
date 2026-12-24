@@ -20,6 +20,8 @@
   TT.frac = (n, d) => `<span class="frac"><span>${n}</span><span>${d}</span></span>`;
   TT.mixed = (w, n, d) => `<span class="mixed">${w}${TT.frac(n, d)}</span>`;
   const DEN = { 2: ['half', 'halves'], 3: ['third', 'thirds'], 4: ['quarter', 'quarters'], 5: ['fifth', 'fifths'], 6: ['sixth', 'sixths'], 7: ['seventh', 'sevenths'], 8: ['eighth', 'eighths'], 9: ['ninth', 'ninths'], 10: ['tenth', 'tenths'], 12: ['twelfth', 'twelfths'], 100: ['hundredth', 'hundredths'] };
+  // a place in the number whose digit is not 0 and appears only once, so "the value of the 7" can only mean one digit
+  const soloDigit = (r, s) => { const ok = s.split('').map((d, i) => i).filter((i) => s[i] !== '0' && s.split(s[i]).length === 2); return ok.length ? r.pick(ok) : -1; };
   TT.fracWords = (n, d) => (DEN[d] ? (n === 1 ? 'one ' + DEN[d][0] : TT.words(n) + ' ' + DEN[d][1]) : n + ' over ' + d);
   const fopt = (n, d) => ({ h: TT.frac(n, d), t: n + '/' + d, v: n / d });
   const fq = (r, o) => { const cv = o.correct.v; if (cv != null) o.wrong = o.wrong.filter((w) => w.v == null || Math.abs(w.v - cv) > 1e-9); return Q.mc(r, o); };
@@ -32,7 +34,7 @@
   };
   const OBJ = [['🍎', 'apples'], ['⭐', 'stars'], ['🐟', 'fish'], ['🚗', 'cars'], ['🌸', 'flowers'], ['🎈', 'balloons'], ['🐞', 'ladybirds'], ['🍪', 'biscuits'], ['⚽', 'balls'], ['🦆', 'ducks'], ['🧁', 'cakes'], ['🐝', 'bees']];
   const emo = (e, n, cls) => `<div class="emojis ${cls || ''}">${Array.from({ length: n }, () => `<span>${e}</span>`).join('')}</div>`;
-  const NAMES = ['Amara', 'Ben', 'Chloe', 'Dev', 'Ella', 'Finn', 'Grace', 'Harry', 'Isla', 'Jack', 'Kai', 'Layla', 'Max', 'Nia', 'Oscar', 'Priya', 'Ravi', 'Sophie', 'Theo', 'Zara'];
+  const NAMES = ['Amara', 'Ben', 'Chloe', 'Dev', 'Ella', 'Finn', 'Grace', 'Harry', 'Isla', 'Jack', 'Kai', 'Layla', 'Max', 'Nia', 'Omar', 'Priya', 'Ravi', 'Sophie', 'Theo', 'Zara'];
   const name = (r) => r.pick(NAMES);
   const choiceNum = (r, prompt, ans, o) => Q.mc(r, Object.assign({ prompt, correct: String(ans), wrong: near(r, ans, o && o.spread ? o.spread : 2, 5, o && o.min != null ? o.min : 0, o && o.step).map(String), sort: 'num', n: (o && o.n) || 3 }, o || {}));
   const num = (prompt, answer, o) => Q.num(Object.assign({ prompt, answer }, o || {}));
@@ -85,6 +87,7 @@
     const k = r.int(0, 2);
     if (k === 0) return num(`${n} = ${t * 10} + □`, o, { big: `${n} = ${t * 10} + □`, hint: `${n} is ${t} tens and ${o} ones.`, explain: `${n} = ${t * 10} + ${o}` });
     if (k === 1) return num(`${n} = □ + ${o}`, t * 10, { big: `${n} = □ + ${o}`, hint: `How many tens are in ${n}? Each ten is worth 10.`, explain: `${n} = ${t * 10} + ${o}` });
+    if (t === o) return null;
     return num(`What is the value of the ${t} in ${n}?`, t * 10, { hint: `The ${t} is in the tens place.`, explain: `The ${t} is worth ${t} tens, which is ${t * 10}.` });
   } });
   add({ id: 'm.pv.symbols', strand: PV, y: 2, title: 'Using <, > and =', gen: (r) => {
@@ -98,8 +101,9 @@
     const h = r.int(1, 9), t = r.int(0, 9), o = r.int(0, 9), n = h * 100 + t * 10 + o;
     const k = r.int(0, 2);
     if (k === 0 && h <= 3) return num('What number do these blocks make?', n, { vis: S.blocks(h, t, o), hint: 'A big square is 100, a stick is 10 and a small cube is 1.', explain: `${h} hundreds, ${t} tens and ${o} ones make ${n}.` });
-    const pos = r.pick(['h', 't', 'o'].filter((p) => (p === 't' ? t : p === 'o' ? o : h) !== 0));
-    const d = pos === 'h' ? h : pos === 't' ? t : o, v = pos === 'h' ? h * 100 : pos === 't' ? t * 10 : o;
+    const at = soloDigit(r, String(n));
+    const d = at < 0 ? 0 : Number(String(n)[at]), v = at < 0 ? 0 : d * Math.pow(10, 2 - at);
+    if (k === 1 && at < 0) return null;
     if (k === 1) return Q.mc(r, { prompt: `What is the value of the ${d} in ${n}?`, correct: String(v), wrong: [String(d), String(d * 10), String(d * 100), String(d * 1000)], sort: 'num', hint: 'Which column is the digit in: hundreds, tens or ones?', explain: `The ${d} in ${n} is worth ${v}.` });
     return Q.mc(r, { prompt: `Which number is ${TT.words(n)}?`, say: `Which number is ${TT.words(n)}?`, correct: String(n), wrong: [String(h * 100 + o * 10 + t), String(h * 1000 + t * 10 + o), String(h * 100 + t + o * 10), String(h * 10 + t * 100 + o)].filter((x) => x !== String(n)), hint: 'Write the hundreds first, then the tens, then the ones.', explain: `${TT.cap(TT.words(n))} is ${n}.` });
   } });
@@ -122,7 +126,7 @@
   add({ id: 'm.pv.thousands', strand: PV, y: 4, title: 'Thousands', gen: (r) => {
     const n = r.int(1001, 9899);
     if (r.chance(0.5)) { const more = r.chance(0.5), a = more ? n + 1000 : n - 1000; if (a < 0) return null; return num(`What is 1000 ${more ? 'more' : 'less'} than ${TT.commas(n)}?`, a, { hint: 'Change the thousands digit.', explain: `1000 ${more ? 'more' : 'less'} than ${TT.commas(n)} is ${TT.commas(a)}.` }); }
-    const s = String(n), i = r.int(0, 3), d = Number(s[i]);
+    const s = String(n), i = soloDigit(r, s), d = i < 0 ? 0 : Number(s[i]);
     if (!d) return null;
     const v = d * Math.pow(10, 3 - i);
     return Q.mc(r, { prompt: `What is the value of the ${d} in ${TT.commas(n)}?`, correct: TT.commas(v), wrong: [1, 10, 100, 1000].map((p) => TT.commas(d * p)), sort: 'num', hint: 'Thousands, hundreds, tens, ones: which column is it in?', explain: `The ${d} is worth ${TT.commas(v)}.` });
@@ -149,7 +153,7 @@
     return num(`Start at ${s}. Count ${back ? 'back' : 'on'} ${k}. Where do you land?`, a, { neg: true, vis: S.numberLine(-10, 10, 1, s, 5), hint: 'Use the number line. Counting back goes left, past zero into negative numbers.', explain: `${s} ${back ? '−' : '+'} ${k} = ${a}` });
   } });
   add({ id: 'm.pv.million', strand: PV, y: 5, title: 'Numbers to a million', gen: (r) => {
-    const n = r.int(100000, 999999), s = String(n), i = r.int(0, 5), d = Number(s[i]);
+    const n = r.int(100000, 999999), s = String(n), i = soloDigit(r, s), d = i < 0 ? 0 : Number(s[i]);
     if (r.chance(0.35)) {
       const w = TT.words(n);
       return Q.mc(r, { prompt: `Which number is ${w}?`, correct: TT.commas(n), wrong: [n + 9000, n - 900, Number(s.slice(0, 3) + '0' + s.slice(4)) || n + 10, n + 90000].filter((x) => x !== n && x > 0).map(TT.commas), hint: 'Write the thousands part first, then the hundreds, tens and ones.', explain: `${TT.cap(w)} = ${TT.commas(n)}` });
@@ -171,7 +175,7 @@
   add({ id: 'm.pv.tenmillion', strand: PV, y: 6, title: 'Numbers to 10 million', gen: (r) => {
     const n = r.int(1000000, 9999999);
     if (r.chance(0.5)) { const to = r.pick([100000, 1000000]), a = Math.round(n / to) * to; return num(`Round ${TT.commas(n)} to the nearest ${TT.commas(to)}.`, a, { hint: 'Look at the next digit to the right.', explain: `${TT.commas(n)} → ${TT.commas(a)}` }); }
-    const s = String(n), i = r.int(0, 6), d = Number(s[i]);
+    const s = String(n), i = soloDigit(r, s), d = i < 0 ? 0 : Number(s[i]);
     if (!d) return null;
     const v = d * Math.pow(10, 6 - i);
     return Q.mc(r, { prompt: `What is the value of the ${d} in ${TT.commas(n)}?`, correct: TT.commas(v), wrong: [1, 10, 100, 1000, 10000, 100000, 1000000].map((p) => TT.commas(d * p)), sort: 'num', hint: 'Count the columns from the right.', explain: `The ${d} is worth ${TT.commas(v)}.` });
@@ -237,7 +241,7 @@
     (r, a, b) => [`A shop had ${a + b} apples. It sold ${b}. How many apples are left?`, a],
     (r, a, b) => [`${name(r)} read ${a} pages on Monday and ${b} pages on Tuesday. How many pages altogether?`, a + b],
     (r, a, b) => [`There were ${a + b} balloons. ${b} popped. How many balloons are left?`, a],
-    (r, a, b) => [`${name(r)} is ${a + b} cm tall. Their little brother is ${b} cm shorter. How tall is the brother?`, a],
+    (r, a, b) => [`A red ribbon is ${a + b} cm long. A blue ribbon is ${b} cm shorter. How long is the blue ribbon?`, a],
   ];
   add({ id: 'm.as.word2', strand: AS, y: 2, title: 'Adding and subtracting stories', gen: (r) => {
     const a = r.int(12, 60), b = r.int(5, 35);
@@ -480,12 +484,13 @@
   add({ id: 'm.mo.problems', strand: MO, y: 4, title: 'Money problems', gen: (r) => {
     const [x, y] = r.sample(SHOP, 2), q1 = r.int(2, 4), tot = x[2] * q1 + y[2];
     const pay = [500, 1000, 2000, 5000].find((v) => v > tot);
-    const p = `A ${x[0]} costs ${TT.money(x[2])} and a ${y[0]} costs ${TT.money(y[2])}. ${name(r)} buys ${q1} ${x[1]} and one ${y[0]}, and pays with a £${pay / 100} note. How much change do they get?`;
+    const an = (w) => (/^[aeiou]/.test(w) ? 'an ' : 'a ') + w;
+    const p = `${TT.cap(an(x[0]))} costs ${TT.money(x[2])} and ${an(y[0])} costs ${TT.money(y[2])}. ${name(r)} buys ${q1} ${x[1]} and one ${y[0]}, and pays with a £${pay / 100} note. How much change do they get?`;
     return num(p, (pay - tot) / 100, { decimal: true, prefix: '£', hint: 'Find the total cost first, then take it away from the note.', explain: `${q1} × ${TT.pounds(x[2])} + ${TT.pounds(y[2])} = ${TT.pounds(tot)}, so the change is ${TT.pounds(pay - tot)}` });
   } });
   add({ id: 'm.mo.multi', strand: MO, y: 5, title: 'Money: multi-step', gen: (r) => {
     const a = r.int(105, 350), qa = r.int(2, 5), b = r.int(40, 95), qb = r.int(2, 6), tot = a * qa + b * qb, pay = Math.ceil(tot / 1000) * 1000 + (r.chance(0.5) ? 1000 : 0);
-    return num(`Tickets cost ${TT.pounds(a)} for adults and ${b}p for programmes. A family buys ${qa} tickets and ${qb} programmes. They pay £${pay / 100}. How much change?`, (pay - tot) / 100, { decimal: true, prefix: '£', hint: 'Work out each cost, add them, then find the change.', explain: `${qa} × ${TT.pounds(a)} + ${qb} × ${b}p = ${TT.pounds(tot)}; change ${TT.pounds(pay - tot)}` });
+    return num(`Tickets cost ${TT.pounds(a)} each and programmes cost ${b}p each. A family buys ${qa} tickets and ${qb} programmes. They pay £${pay / 100}. How much change?`, (pay - tot) / 100, { decimal: true, prefix: '£', hint: 'Work out each cost, add them, then find the change.', explain: `${qa} × ${TT.pounds(a)} + ${qb} × ${b}p = ${TT.pounds(tot)}; change ${TT.pounds(pay - tot)}` });
   } });
 
   /* ================= Time ================= */
@@ -661,7 +666,7 @@
     const c = r.int(0, 2);
     return num(`The table shows books read each day. How many books did ${classes[c]} class read altogether?`, d[c].reduce((x, y) => x + y, 0), { vis: tbl, hint: 'Add along that row.', explain: d[c].join(' + ') + ' = ' + d[c].reduce((x, y) => x + y, 0) });
   } });
-  add({ id: 'm.st.mean', strand: ST, y: 6, title: 'Mean average', gen: (r) => { const n = r.int(3, 5), m = r.int(4, 30); let v = Array.from({ length: n - 1 }, () => m + r.int(-5, 5)); v.push(m * n - v.reduce((a, b) => a + b, 0)); if (v.some((x) => x < 0)) return null; v = r.shuffle(v); return num(`What is the mean of these numbers: ${v.join(', ')}?`, m, { hint: 'Add them all up, then divide by how many numbers there are.', explain: `(${v.join(' + ')}) ÷ ${n} = ${m}` }); } });
+  add({ id: 'm.st.mean', strand: ST, y: 6, title: 'Mean average', gen: (r) => { const n = r.int(3, 5), m = r.int(4, 30); let v = Array.from({ length: n - 1 }, () => m + r.int(-5, 5)); v.push(m * n - v.reduce((a, b) => a + b, 0)); if (v.some((x) => x < 0) || new Set(v).size < 2) return null; v = r.shuffle(v); return num(`What is the mean of these numbers: ${v.join(', ')}?`, m, { hint: 'Add them all up, then divide by how many numbers there are.', explain: `(${v.join(' + ')}) ÷ ${n} = ${m}` }); } });
 
   /* ================= Problem solving ================= */
   const PS = 'Problem solving';

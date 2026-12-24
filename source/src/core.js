@@ -121,7 +121,7 @@
   TT.answerText = function (q) {
     switch (q.type) {
       case 'choice': { const o = q.options.find((x) => x.k === q.answer); return o ? (o.t != null ? o.t : '') : ''; }
-      case 'number': return (q.prefix || '') + (q.prefix === '£' ? Number(q.answer).toFixed(2) : TT.commas ? (Math.abs(q.answer) >= 10000 ? Number(q.answer).toLocaleString('en-GB') : q.answer) : q.answer) + (q.unit || '');
+      case 'number': return (q.prefix || '') + (q.prefix === '£' && (q.decimal || !Number.isInteger(q.answer)) ? Number(q.answer).toFixed(2) : TT.commas ? (Math.abs(q.answer) >= 10000 ? Number(q.answer).toLocaleString('en-GB') : q.answer) : q.answer) + (q.unit || '');
       case 'text': return q.answer;
       case 'tiles': return q.answer;
       case 'order': return q.items.join(', ');

@@ -1,6 +1,6 @@
 // Tests for the weekly school spelling lists (weekly.js)
 const assert = require('assert');
-const TT = require('./load')(['core.js', 'engine.js', 'maths.js', 'phonics.js', 'spelling.js', 'sentences.js', 'grammar.js', 'reading.js', 'reasoning.js', 'tests.js', 'weekly.js']);
+const TT = require('./load')();
 const W = TT.weekly, E = TT.engine;
 let fails = 0;
 const t = (name, fn) => { try { fn(); console.log('ok  ', name); } catch (e) { fails++; console.log('FAIL', name, '\n     ', e.message); } };

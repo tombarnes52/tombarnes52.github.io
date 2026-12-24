@@ -340,6 +340,19 @@ svg.nvr { width: 74px; height: 74px; background: var(--card); border: 2px solid 
 .wkg .snt { font-size: 13px; color: var(--muted); line-height: 1.3; }
 .wkg .snt.nos { color: var(--bad); font-weight: 600; }
 
+/* teaching */
+.steps { margin: 6px 0 12px; padding: 0; list-style: none; counter-reset: st; display: grid; gap: 10px; }
+.steps li { counter-increment: st; position: relative; padding-left: 44px; font-size: 20px; line-height: 1.4; min-height: 32px; }
+.steps li::before { content: counter(st); position: absolute; left: 0; top: 0; width: 32px; height: 32px; border-radius: 50%; background: var(--blue); color: #fff; font: 600 17px/32px var(--fh); text-align: center; }
+.steps.work li::before { background: var(--coral); }
+.steps.small li { font-size: 16px; padding-left: 34px; min-height: 24px; } .steps.small li::before { width: 24px; height: 24px; font-size: 13px; line-height: 24px; }
+.lesson .example, .howbox { background: var(--soft); border: 2px solid var(--line); border-radius: 18px; padding: 14px 18px; margin: 16px 0; }
+.lesson .example h3, .howbox h3 { margin: 0 0 8px; }
+.lesson .example .qprompt { font-size: 22px; }
+.exans { font-size: 22px; margin: 10px 0 2px; display: flex; align-items: center; gap: 10px; }
+.fb .howt { font-weight: 700; margin: 8px 0 4px; } .fb p { margin: 6px 0; } .fb .steps li { font-size: 18px; }
+.fb .look q { background: var(--sunSoft); border-radius: 6px; padding: 0 4px; }
+
 </style>
 <script>
 /* ===== Family sync settings =====
@@ -477,7 +490,7 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
   TT.answerText = function (q) {
     switch (q.type) {
       case 'choice': { const o = q.options.find((x) => x.k === q.answer); return o ? (o.t != null ? o.t : '') : ''; }
-      case 'number': return (q.prefix || '') + (q.prefix === '£' ? Number(q.answer).toFixed(2) : TT.commas ? (Math.abs(q.answer) >= 10000 ? Number(q.answer).toLocaleString('en-GB') : q.answer) : q.answer) + (q.unit || '');
+      case 'number': return (q.prefix || '') + (q.prefix === '£' && (q.decimal || !Number.isInteger(q.answer)) ? Number(q.answer).toFixed(2) : TT.commas ? (Math.abs(q.answer) >= 10000 ? Number(q.answer).toLocaleString('en-GB') : q.answer) : q.answer) + (q.unit || '');
       case 'text': return q.answer;
       case 'tiles': return q.answer;
       case 'order': return q.items.join(', ');
@@ -1139,6 +1152,29 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
     return E.record(prog, item.skillId, score, sid, now, item.mode, ms, allow);
   }
 
+  /* teaching: show a skill's lesson the first time a child meets it in practice */
+  E.needsLesson = function (prog, it) {
+    if (!it || !['learn', 'stretch', 'focus'].includes(it.mode) || !(TT.LESSONS || {})[it.skillId]) return false;
+    if ((prog.les || {})[it.skillId]) return false;
+    const rec = prog.sk[it.skillId];
+    return !rec || !rec.n;
+  };
+  E.lessonSeen = function (prog, id, now) { prog.les = prog.les || {}; prog.les[id] = now || Date.now(); };
+  // after a mistake, bring in another question of the same kind a moment later (at most once per skill, three per session)
+  E.another = function (ses, prog, r, ctx) {
+    const it = ses.items[ses.i];
+    if (!it || it.grp || !['learn', 'stretch', 'review', 'focus'].includes(it.mode)) return false;
+    ses.again = ses.again || {};
+    if (ses.again[it.skillId] || Object.keys(ses.again).length >= 3) return false;
+    if (ses.items.slice(ses.i + 1, ses.i + 4).some((x) => x.skillId === it.skillId)) return false;
+    const used = new Set(ses.items.map((x) => E.sig(x.skillId, x.q)));
+    const q = E.fresh(TT.skillById[it.skillId], r, ctx, prog, used);
+    if (!q || q._rep || Array.isArray(q)) return false;
+    ses.again[it.skillId] = 1;
+    ses.items.splice(Math.min(ses.items.length, ses.i + 2), 0, { skillId: it.skillId, q, mode: 'again', subj: it.subj });
+    return true;
+  };
+
   /* keep the session's entry up to date after every answer, so closing the app early loses nothing */
   E.saveSession = function (prog, entry) {
     for (let i = prog.sessions.length - 1; i >= 0 && i >= prog.sessions.length - 20; i--) if (prog.sessions[i].id === entry.id) { prog.sessions[i] = entry; return; }
@@ -1266,10 +1302,22 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
     return out.sort((a, b) => b.m - a.m);
   };
 
+  // the part of a progress record that happened after time t0
+  E.since = function (p, t0) {
+    const out = Object.assign({}, p, { r0: t0 }), obj = (o, f) => Object.fromEntries(Object.entries(o || {}).filter(([, v]) => f(v)));
+    out.sk = obj(p.sk, (x) => (x.t || 0) > t0);
+    for (const k of ['sessions', 'tests', 'writing', 'ev', 'snap', 'wa', 'focus']) if (p[k]) out[k] = p[k].filter((x) => (x.t || 0) > t0);
+    for (const k of ['plS', 'ck', 'les']) if (p[k]) out[k] = obj(p[k], (v) => v > t0);
+    if (p.tt) out.tt = obj(p.tt, (x) => (x.t || 0) > t0);
+    return out;
+  };
   /* merge two progress objects (sync) */
   E.mergeProgress = function (a, b) {
     if (!a) return b; if (!b) return a;
-    const out = E.newProgress();
+    // a reset on one device wins: anything from before it is dropped from the other copy
+    const r0 = Math.max(a.r0 || 0, b.r0 || 0);
+    if (r0 && (a.r0 || 0) !== (b.r0 || 0)) { if ((a.r0 || 0) < r0) a = E.since(a, r0); else b = E.since(b, r0); }
+    const out = E.newProgress(); if (r0) out.r0 = r0;
     const ids = new Set(Object.keys(a.sk || {}).concat(Object.keys(b.sk || {})));
     for (const id of ids) {
       const x = (a.sk || {})[id], y = (b.sk || {})[id];
@@ -1284,6 +1332,7 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
     if (out.ev.length > 400) out.ev = out.ev.slice(-400);
     out.snap = uni(a.snap, b.snap);
     if (a.wa || b.wa) { out.wa = uni(a.wa, b.wa); if (out.wa.length > 3000) out.wa = out.wa.slice(-3000); }
+    if (a.les || b.les) { out.les = {}; for (const k of new Set(Object.keys(a.les || {}).concat(Object.keys(b.les || {})))) out.les[k] = Math.max((a.les || {})[k] || 0, (b.les || {})[k] || 0); }
     out.ck = {};
     for (const k of new Set(Object.keys(a.ck || {}).concat(Object.keys(b.ck || {})))) out.ck[k] = Math.max((a.ck || {})[k] || 0, (b.ck || {})[k] || 0);
     if (out.sessions.length > 2000) out.sessions = out.sessions.slice(-2000);
@@ -1314,6 +1363,8 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
   TT.frac = (n, d) => `<span class="frac"><span>${n}</span><span>${d}</span></span>`;
   TT.mixed = (w, n, d) => `<span class="mixed">${w}${TT.frac(n, d)}</span>`;
   const DEN = { 2: ['half', 'halves'], 3: ['third', 'thirds'], 4: ['quarter', 'quarters'], 5: ['fifth', 'fifths'], 6: ['sixth', 'sixths'], 7: ['seventh', 'sevenths'], 8: ['eighth', 'eighths'], 9: ['ninth', 'ninths'], 10: ['tenth', 'tenths'], 12: ['twelfth', 'twelfths'], 100: ['hundredth', 'hundredths'] };
+  // a place in the number whose digit is not 0 and appears only once, so "the value of the 7" can only mean one digit
+  const soloDigit = (r, s) => { const ok = s.split('').map((d, i) => i).filter((i) => s[i] !== '0' && s.split(s[i]).length === 2); return ok.length ? r.pick(ok) : -1; };
   TT.fracWords = (n, d) => (DEN[d] ? (n === 1 ? 'one ' + DEN[d][0] : TT.words(n) + ' ' + DEN[d][1]) : n + ' over ' + d);
   const fopt = (n, d) => ({ h: TT.frac(n, d), t: n + '/' + d, v: n / d });
   const fq = (r, o) => { const cv = o.correct.v; if (cv != null) o.wrong = o.wrong.filter((w) => w.v == null || Math.abs(w.v - cv) > 1e-9); return Q.mc(r, o); };
@@ -1326,7 +1377,7 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
   };
   const OBJ = [['🍎', 'apples'], ['⭐', 'stars'], ['🐟', 'fish'], ['🚗', 'cars'], ['🌸', 'flowers'], ['🎈', 'balloons'], ['🐞', 'ladybirds'], ['🍪', 'biscuits'], ['⚽', 'balls'], ['🦆', 'ducks'], ['🧁', 'cakes'], ['🐝', 'bees']];
   const emo = (e, n, cls) => `<div class="emojis ${cls || ''}">${Array.from({ length: n }, () => `<span>${e}</span>`).join('')}</div>`;
-  const NAMES = ['Amara', 'Ben', 'Chloe', 'Dev', 'Ella', 'Finn', 'Grace', 'Harry', 'Isla', 'Jack', 'Kai', 'Layla', 'Max', 'Nia', 'Oscar', 'Priya', 'Ravi', 'Sophie', 'Theo', 'Zara'];
+  const NAMES = ['Amara', 'Ben', 'Chloe', 'Dev', 'Ella', 'Finn', 'Grace', 'Harry', 'Isla', 'Jack', 'Kai', 'Layla', 'Max', 'Nia', 'Omar', 'Priya', 'Ravi', 'Sophie', 'Theo', 'Zara'];
   const name = (r) => r.pick(NAMES);
   const choiceNum = (r, prompt, ans, o) => Q.mc(r, Object.assign({ prompt, correct: String(ans), wrong: near(r, ans, o && o.spread ? o.spread : 2, 5, o && o.min != null ? o.min : 0, o && o.step).map(String), sort: 'num', n: (o && o.n) || 3 }, o || {}));
   const num = (prompt, answer, o) => Q.num(Object.assign({ prompt, answer }, o || {}));
@@ -1379,6 +1430,7 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
     const k = r.int(0, 2);
     if (k === 0) return num(`${n} = ${t * 10} + □`, o, { big: `${n} = ${t * 10} + □`, hint: `${n} is ${t} tens and ${o} ones.`, explain: `${n} = ${t * 10} + ${o}` });
     if (k === 1) return num(`${n} = □ + ${o}`, t * 10, { big: `${n} = □ + ${o}`, hint: `How many tens are in ${n}? Each ten is worth 10.`, explain: `${n} = ${t * 10} + ${o}` });
+    if (t === o) return null;
     return num(`What is the value of the ${t} in ${n}?`, t * 10, { hint: `The ${t} is in the tens place.`, explain: `The ${t} is worth ${t} tens, which is ${t * 10}.` });
   } });
   add({ id: 'm.pv.symbols', strand: PV, y: 2, title: 'Using <, > and =', gen: (r) => {
@@ -1392,8 +1444,9 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
     const h = r.int(1, 9), t = r.int(0, 9), o = r.int(0, 9), n = h * 100 + t * 10 + o;
     const k = r.int(0, 2);
     if (k === 0 && h <= 3) return num('What number do these blocks make?', n, { vis: S.blocks(h, t, o), hint: 'A big square is 100, a stick is 10 and a small cube is 1.', explain: `${h} hundreds, ${t} tens and ${o} ones make ${n}.` });
-    const pos = r.pick(['h', 't', 'o'].filter((p) => (p === 't' ? t : p === 'o' ? o : h) !== 0));
-    const d = pos === 'h' ? h : pos === 't' ? t : o, v = pos === 'h' ? h * 100 : pos === 't' ? t * 10 : o;
+    const at = soloDigit(r, String(n));
+    const d = at < 0 ? 0 : Number(String(n)[at]), v = at < 0 ? 0 : d * Math.pow(10, 2 - at);
+    if (k === 1 && at < 0) return null;
     if (k === 1) return Q.mc(r, { prompt: `What is the value of the ${d} in ${n}?`, correct: String(v), wrong: [String(d), String(d * 10), String(d * 100), String(d * 1000)], sort: 'num', hint: 'Which column is the digit in: hundreds, tens or ones?', explain: `The ${d} in ${n} is worth ${v}.` });
     return Q.mc(r, { prompt: `Which number is ${TT.words(n)}?`, say: `Which number is ${TT.words(n)}?`, correct: String(n), wrong: [String(h * 100 + o * 10 + t), String(h * 1000 + t * 10 + o), String(h * 100 + t + o * 10), String(h * 10 + t * 100 + o)].filter((x) => x !== String(n)), hint: 'Write the hundreds first, then the tens, then the ones.', explain: `${TT.cap(TT.words(n))} is ${n}.` });
   } });
@@ -1416,7 +1469,7 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
   add({ id: 'm.pv.thousands', strand: PV, y: 4, title: 'Thousands', gen: (r) => {
     const n = r.int(1001, 9899);
     if (r.chance(0.5)) { const more = r.chance(0.5), a = more ? n + 1000 : n - 1000; if (a < 0) return null; return num(`What is 1000 ${more ? 'more' : 'less'} than ${TT.commas(n)}?`, a, { hint: 'Change the thousands digit.', explain: `1000 ${more ? 'more' : 'less'} than ${TT.commas(n)} is ${TT.commas(a)}.` }); }
-    const s = String(n), i = r.int(0, 3), d = Number(s[i]);
+    const s = String(n), i = soloDigit(r, s), d = i < 0 ? 0 : Number(s[i]);
     if (!d) return null;
     const v = d * Math.pow(10, 3 - i);
     return Q.mc(r, { prompt: `What is the value of the ${d} in ${TT.commas(n)}?`, correct: TT.commas(v), wrong: [1, 10, 100, 1000].map((p) => TT.commas(d * p)), sort: 'num', hint: 'Thousands, hundreds, tens, ones: which column is it in?', explain: `The ${d} is worth ${TT.commas(v)}.` });
@@ -1443,7 +1496,7 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
     return num(`Start at ${s}. Count ${back ? 'back' : 'on'} ${k}. Where do you land?`, a, { neg: true, vis: S.numberLine(-10, 10, 1, s, 5), hint: 'Use the number line. Counting back goes left, past zero into negative numbers.', explain: `${s} ${back ? '−' : '+'} ${k} = ${a}` });
   } });
   add({ id: 'm.pv.million', strand: PV, y: 5, title: 'Numbers to a million', gen: (r) => {
-    const n = r.int(100000, 999999), s = String(n), i = r.int(0, 5), d = Number(s[i]);
+    const n = r.int(100000, 999999), s = String(n), i = soloDigit(r, s), d = i < 0 ? 0 : Number(s[i]);
     if (r.chance(0.35)) {
       const w = TT.words(n);
       return Q.mc(r, { prompt: `Which number is ${w}?`, correct: TT.commas(n), wrong: [n + 9000, n - 900, Number(s.slice(0, 3) + '0' + s.slice(4)) || n + 10, n + 90000].filter((x) => x !== n && x > 0).map(TT.commas), hint: 'Write the thousands part first, then the hundreds, tens and ones.', explain: `${TT.cap(w)} = ${TT.commas(n)}` });
@@ -1465,7 +1518,7 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
   add({ id: 'm.pv.tenmillion', strand: PV, y: 6, title: 'Numbers to 10 million', gen: (r) => {
     const n = r.int(1000000, 9999999);
     if (r.chance(0.5)) { const to = r.pick([100000, 1000000]), a = Math.round(n / to) * to; return num(`Round ${TT.commas(n)} to the nearest ${TT.commas(to)}.`, a, { hint: 'Look at the next digit to the right.', explain: `${TT.commas(n)} → ${TT.commas(a)}` }); }
-    const s = String(n), i = r.int(0, 6), d = Number(s[i]);
+    const s = String(n), i = soloDigit(r, s), d = i < 0 ? 0 : Number(s[i]);
     if (!d) return null;
     const v = d * Math.pow(10, 6 - i);
     return Q.mc(r, { prompt: `What is the value of the ${d} in ${TT.commas(n)}?`, correct: TT.commas(v), wrong: [1, 10, 100, 1000, 10000, 100000, 1000000].map((p) => TT.commas(d * p)), sort: 'num', hint: 'Count the columns from the right.', explain: `The ${d} is worth ${TT.commas(v)}.` });
@@ -1531,7 +1584,7 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
     (r, a, b) => [`A shop had ${a + b} apples. It sold ${b}. How many apples are left?`, a],
     (r, a, b) => [`${name(r)} read ${a} pages on Monday and ${b} pages on Tuesday. How many pages altogether?`, a + b],
     (r, a, b) => [`There were ${a + b} balloons. ${b} popped. How many balloons are left?`, a],
-    (r, a, b) => [`${name(r)} is ${a + b} cm tall. Their little brother is ${b} cm shorter. How tall is the brother?`, a],
+    (r, a, b) => [`A red ribbon is ${a + b} cm long. A blue ribbon is ${b} cm shorter. How long is the blue ribbon?`, a],
   ];
   add({ id: 'm.as.word2', strand: AS, y: 2, title: 'Adding and subtracting stories', gen: (r) => {
     const a = r.int(12, 60), b = r.int(5, 35);
@@ -1774,12 +1827,13 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
   add({ id: 'm.mo.problems', strand: MO, y: 4, title: 'Money problems', gen: (r) => {
     const [x, y] = r.sample(SHOP, 2), q1 = r.int(2, 4), tot = x[2] * q1 + y[2];
     const pay = [500, 1000, 2000, 5000].find((v) => v > tot);
-    const p = `A ${x[0]} costs ${TT.money(x[2])} and a ${y[0]} costs ${TT.money(y[2])}. ${name(r)} buys ${q1} ${x[1]} and one ${y[0]}, and pays with a £${pay / 100} note. How much change do they get?`;
+    const an = (w) => (/^[aeiou]/.test(w) ? 'an ' : 'a ') + w;
+    const p = `${TT.cap(an(x[0]))} costs ${TT.money(x[2])} and ${an(y[0])} costs ${TT.money(y[2])}. ${name(r)} buys ${q1} ${x[1]} and one ${y[0]}, and pays with a £${pay / 100} note. How much change do they get?`;
     return num(p, (pay - tot) / 100, { decimal: true, prefix: '£', hint: 'Find the total cost first, then take it away from the note.', explain: `${q1} × ${TT.pounds(x[2])} + ${TT.pounds(y[2])} = ${TT.pounds(tot)}, so the change is ${TT.pounds(pay - tot)}` });
   } });
   add({ id: 'm.mo.multi', strand: MO, y: 5, title: 'Money: multi-step', gen: (r) => {
     const a = r.int(105, 350), qa = r.int(2, 5), b = r.int(40, 95), qb = r.int(2, 6), tot = a * qa + b * qb, pay = Math.ceil(tot / 1000) * 1000 + (r.chance(0.5) ? 1000 : 0);
-    return num(`Tickets cost ${TT.pounds(a)} for adults and ${b}p for programmes. A family buys ${qa} tickets and ${qb} programmes. They pay £${pay / 100}. How much change?`, (pay - tot) / 100, { decimal: true, prefix: '£', hint: 'Work out each cost, add them, then find the change.', explain: `${qa} × ${TT.pounds(a)} + ${qb} × ${b}p = ${TT.pounds(tot)}; change ${TT.pounds(pay - tot)}` });
+    return num(`Tickets cost ${TT.pounds(a)} each and programmes cost ${b}p each. A family buys ${qa} tickets and ${qb} programmes. They pay £${pay / 100}. How much change?`, (pay - tot) / 100, { decimal: true, prefix: '£', hint: 'Work out each cost, add them, then find the change.', explain: `${qa} × ${TT.pounds(a)} + ${qb} × ${b}p = ${TT.pounds(tot)}; change ${TT.pounds(pay - tot)}` });
   } });
 
   /* ================= Time ================= */
@@ -1955,7 +2009,7 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
     const c = r.int(0, 2);
     return num(`The table shows books read each day. How many books did ${classes[c]} class read altogether?`, d[c].reduce((x, y) => x + y, 0), { vis: tbl, hint: 'Add along that row.', explain: d[c].join(' + ') + ' = ' + d[c].reduce((x, y) => x + y, 0) });
   } });
-  add({ id: 'm.st.mean', strand: ST, y: 6, title: 'Mean average', gen: (r) => { const n = r.int(3, 5), m = r.int(4, 30); let v = Array.from({ length: n - 1 }, () => m + r.int(-5, 5)); v.push(m * n - v.reduce((a, b) => a + b, 0)); if (v.some((x) => x < 0)) return null; v = r.shuffle(v); return num(`What is the mean of these numbers: ${v.join(', ')}?`, m, { hint: 'Add them all up, then divide by how many numbers there are.', explain: `(${v.join(' + ')}) ÷ ${n} = ${m}` }); } });
+  add({ id: 'm.st.mean', strand: ST, y: 6, title: 'Mean average', gen: (r) => { const n = r.int(3, 5), m = r.int(4, 30); let v = Array.from({ length: n - 1 }, () => m + r.int(-5, 5)); v.push(m * n - v.reduce((a, b) => a + b, 0)); if (v.some((x) => x < 0) || new Set(v).size < 2) return null; v = r.shuffle(v); return num(`What is the mean of these numbers: ${v.join(', ')}?`, m, { hint: 'Add them all up, then divide by how many numbers there are.', explain: `(${v.join(' + ')}) ÷ ${n} = ${m}` }); } });
 
   /* ================= Problem solving ================= */
   const PS = 'Problem solving';
@@ -3809,6 +3863,518 @@ draft|I wrote a first draft of my story.
   TT.nvrFig = fig;
 })();
 
+/* ---- lessons.js ---- */
+/* lessons.js — a short "how to do it" for every skill (original writing).
+   One line per skill: id :: step | step | step. Shown before a new skill, on the "Show me how" button, and after a mistake. */
+(function () {
+  const G = typeof window !== 'undefined' ? window : globalThis;
+  const TT = G.TT;
+  const RAW = `
+m.pv.count10 :: Touch each thing once as you count it. | Say one number for each thing. | The last number you say is how many there are.
+m.pv.more1 :: One more is the next number when you count up. | One less is the number just before. | Count in your head to check.
+m.pv.order20 :: Say the numbers in order: 1, 2, 3... | "Before" means the number you say just before. | "After" means the number you say next.
+m.pv.count100 :: Look at the numbers on each side of the gap. | Count on in ones from the number before the gap. | After a 9, the tens go up: 29, 30.
+m.pv.tensones :: A two-digit number has tens and ones. | The first digit tells you how many tens. | The second digit tells you how many ones. So 34 is 3 tens and 4 ones.
+m.pv.compare :: Look at the tens first. More tens means a bigger number. | If the tens are the same, look at the ones.
+m.pv.skip :: Find the jump: how much do the numbers go up each time? | Add the same jump to get the next number. | Check it fits with the number after the gap.
+m.pv.partition :: The place of a digit tells you what it is worth. | In 59, the 5 is in the tens place, so it is worth 50. | The 9 is in the ones place, so it is worth 9.
+m.pv.symbols :: < means "is less than". > means "is more than". | The wide, open side faces the bigger number. | = means both sides are worth the same.
+m.pv.hundreds :: A three-digit number has hundreds, tens and ones. | In 305 there are 3 hundreds, 0 tens and 5 ones. | A 0 holds the place when there are none of something.
+m.pv.more10 :: For 10 more or less, change the tens digit by one. | For 100 more or less, change the hundreds digit by one. | If the tens digit is 9 and you add 10, it becomes 0 and the hundreds go up by one.
+m.pv.order1000 :: Compare the hundreds first. | If the hundreds match, compare the tens. | If the tens match too, compare the ones.
+m.pv.skip2 :: Find the jump between two numbers that are next to each other. | Add that jump each time. | Check your answer against the next number along.
+m.pv.thousands :: The columns are thousands, hundreds, tens and ones. | Find the column the digit is in to see what it is worth. | 1,000 more or less changes only the thousands digit.
+m.pv.round :: Find the two "round" numbers it sits between. | Work out the number half way between them. | Half way or more: round up. Less than half way: round down.
+m.pv.roman :: I = 1, V = 5, X = 10, L = 50, C = 100. | A smaller letter after a bigger one is added: VI = 6. | A smaller letter before a bigger one is taken away: IV = 4, XL = 40.
+m.pv.negative :: Numbers below zero have a minus sign. | Counting back goes down the number line, past 0 to -1, -2, -3. | Counting on goes up the number line, towards 0 and beyond.
+m.pv.million :: Read big numbers in groups of three from the right. | Columns from the right: ones, tens, hundreds, thousands, ten thousands, hundred thousands. | A digit is worth itself times its column.
+m.pv.round5 :: Find the digit in the place you are rounding to. | Look at the next digit to the right. | 5 or more: round up. 4 or less: round down. Then fill with zeros.
+m.pv.negctx :: Picture a thermometer with 0 in the middle. | Rising means count up. Falling means count down. | For a difference, count the steps to 0, then the steps past it.
+m.pv.roman1000 :: I = 1, V = 5, X = 10, L = 50, C = 100, D = 500, M = 1000. | Split the number into hundreds, tens and ones and write each part. | 4s and 9s use a smaller letter in front: CD = 400, XC = 90, IX = 9.
+m.pv.tenmillion :: Put commas in from the right, every three digits. | The parts are millions, thousands, then hundreds, tens and ones. | A digit is worth itself times its column.
+m.as.add5 :: Put the two groups together. | Count them all, or start at the bigger number and count on.
+m.as.take10 :: Start with how many there are. | Count back one for each thing that goes away. | The number you land on is how many are left.
+m.as.bonds10 :: Number bonds to 10 are pairs that make 10. | Hold up 10 fingers and fold down the number you know. | The fingers still up are the other part.
+m.as.within20 :: To add, start at the bigger number and count on. | It is quicker to make 10 first, then add what is left. | To take away, count back, or go back to 10 first.
+m.as.bonds20 :: Use your bonds to 10 to help: 3 + 7 = 10, so 13 + 7 = 20. | The two parts must add up to 20. | Check by adding them.
+m.as.missing :: Work out if the box is the whole or a part. | A missing part: take the part you know away from the whole. | Put your answer in the box and check it works.
+m.as.ones :: To add, jump to the next ten first, then add what is left. | To take away, jump back to the ten below first. | The tens only change when you cross a ten.
+m.as.tens :: The ones digit stays the same. | Add or take away the tens digits only. | So 37 + 40: 3 tens and 4 tens is 7 tens, giving 77.
+m.as.twodigit :: Split the second number into tens and ones. | Add or take away the tens first. | Then add or take away the ones.
+m.as.bonds100 :: Use your bonds to 10: 3 + 7 = 10, so 30 + 70 = 100. | The tens in the two numbers must make 10 tens.
+m.as.word2 :: Read it twice. What do you need to find out? | "Altogether" and "more" often mean add. "Left" and "fewer" often mean take away. | Write the sum, work it out, then check it makes sense.
+m.as.mental3 :: Look at what is being added or taken away: ones, tens or hundreds. | Change only that column. | If you cross a hundred, go to the hundred first, then do the rest.
+m.as.column3 :: Line up the ones, tens and hundreds. | Start with the ones and work left. | Adding: if a column makes 10 or more, carry 1 to the next column. | Taking away: if you can't, exchange 1 from the next column.
+m.as.inverse :: Adding and taking away undo each other. | If something was added, take it away to get back. If it was taken away, add it back. | Put your answer in the box and check.
+m.as.column4 :: Line up the ones, tens, hundreds and thousands. | Start with the ones and work left. | Carry when a column makes 10 or more. Exchange when you can't take away.
+m.as.twostep :: Read it all, then find the question. | Work out what you need to know first. That is step one. | Use that answer to do step two.
+m.as.big :: Line up the digits from the right, in columns. | Work from right to left, carrying or exchanging. | For numbers ending in 000, work in thousands: 788 thousand - 64 thousand.
+m.as.multistep :: Underline the numbers and what the question asks. | Do one step at a time and write each answer down. | Estimate to check: is your answer about the right size?
+m.md.double :: Double means the same number twice. | Double 4 is 4 + 4.
+m.md.share :: Give one to each friend, then go round again. | Keep going until they are all gone. | Everyone must have the same number.
+m.md.groups :: Count how many are in one row. | Count in that number, once for each row. | 3 rows of 5: 5, 10, 15.
+m.md.dblhalf :: Double means add the number to itself. | Half means split it into two equal parts. | They undo each other: double 6 is 12, so half of 12 is 6.
+m.md.t2510 :: 2 times is double. | 10 times: move the digits one place and put a 0 in the ones. | 5 times is half of 10 times.
+m.md.d2510 :: Turn it round: what times this number makes the total? | Dividing by 2 is halving. | Count up in 2s, 5s or 10s until you get there.
+m.md.oddeven :: Look only at the last digit. | 0, 2, 4, 6, 8 means even. | 1, 3, 5, 7, 9 means odd.
+m.md.t348 :: 3 times is double, plus one more lot. | 4 times is double, then double again. | 8 times is double, double, double.
+m.md.d348 :: Turn it into a times table: 8 times what makes 56? | Dividing by 4 is halve, then halve again. | Check by multiplying back.
+m.md.2x1 :: Split the bigger number into tens and ones. | Multiply each part. | Add the two answers together.
+m.md.word3 :: Equal groups put together: multiply. | A total shared or split into groups: divide. | Check that your answer makes sense in the story.
+m.md.all :: Start from a fact you know and build on it. | 6 times is 5 times plus one more lot. 9 times is 10 times take away one lot. | You can swap the numbers round: 7 × 8 is the same as 8 × 7.
+m.md.div12 :: Think of the matching times table. | 63 ÷ 7: what times 7 makes 63? | Check by multiplying back.
+m.md.x10 :: Multiplying by 10 moves every digit one place left. By 100, two places left. | Dividing moves the digits right instead. | Fill any empty ones or tens with 0.
+m.md.3x1 :: Start with the ones and multiply each digit. | If you get 10 or more, write the ones and carry the tens. | Add the carried number after the next multiplication.
+m.md.factors :: A factor pair is two whole numbers that multiply to make the number. | Test 1, 2, 3, 4... in order. | Multiply each pair in the answers to check.
+m.md.primes :: A multiple of 7 is in the 7 times table. | A prime number has exactly two factors: 1 and itself. | Squared means times itself. Cubed means times itself, then times it again.
+m.md.shortdiv :: Start with the first digit on the left. | How many times does the divisor go in? Write it on top. | Carry what is left over to the next digit. | Anything left at the end is the remainder.
+m.md.long :: Split the second number into tens and ones. | Multiply by the ones, then multiply by the tens. | Add the two answers.
+m.md.x1000 :: Multiplying by 10, 100 or 1,000 moves the digits 1, 2 or 3 places left. | Dividing moves them right. | The decimal point stays still. Fill gaps with 0.
+m.md.bodmas :: Brackets come first. | Then multiply and divide. | Then add and take away, from left to right.
+m.md.longdiv :: Write out some easy multiples: × 10, × 5, × 2. | Take away the biggest chunks you can. | Add up how many lots you took away.
+m.fr.halfshape :: Count how many equal parts there are. | 2 equal parts are halves. 4 equal parts are quarters. | Then count how many parts are coloured.
+m.fr.halfnum :: Half: share into 2 equal groups. | A quarter: share into 4 equal groups, or halve and halve again.
+m.fr.thirds :: The bottom number says how many equal parts there are. | The top number says how many parts we have. | One half is the same as two quarters.
+m.fr.amounts :: Divide by the bottom number to find one part. | Multiply by the top number if you need more than one part.
+m.fr.compare :: Same bottom number: the bigger top number wins. | Same top number: the smaller bottom number wins, because the pieces are bigger. | Think of slices of cake.
+m.fr.addsame :: If the bottom numbers match, leave them alone. | Add or take away the top numbers only.
+m.fr.equiv :: Equivalent fractions are worth the same. | Find what the bottom number was multiplied by. | Do the same to the top number.
+m.fr.tenths :: The first place after the point is tenths. The second is hundredths. | 3 tenths is 0.3 and 7 hundredths is 0.07. | Learn these: a half is 0.5, a quarter is 0.25, three quarters is 0.75.
+m.fr.decimals :: Compare the whole numbers first, then the tenths, then the hundredths. | A longer decimal is not always bigger: 0.8 is more than 0.35. | To round to a whole number, look at the tenths: 5 or more rounds up.
+m.fr.amounts4 :: Divide by the bottom number to find one part. | Multiply that by the top number.
+m.fr.mixed :: Divide the top by the bottom to see how many wholes there are. | What is left over stays as the fraction. | Going back: wholes times the bottom number, then add the top.
+m.fr.percent :: Percent means "out of 100". | 50% is a half, 25% is a quarter, 10% is a tenth. | Find 10% by dividing by 10, then build up from there.
+m.fr.addrelated :: Make the bottom numbers the same first. | Whatever you do to the bottom, do to the top. | Then add or take away the top numbers.
+m.fr.dec3 :: Line up the decimal points. | Compare the ones, then tenths, then hundredths, then thousandths. | Add zeros at the end so they all have the same number of digits.
+m.fr.ops6 :: Adding: make the bottoms the same, then add the tops. | Multiplying: top × top and bottom × bottom. | Fraction × whole number: multiply only the top. | Then simplify if you can.
+m.fr.fdp :: Fraction to percent: make the bottom number 100. | Percent to decimal: divide by 100, so 15% = 0.15. | Find 10% first, then use it to build other percentages.
+m.mo.coins :: Read the number on the coin. | p means pence and £ means pounds. £1 is 100p. | A bigger coin is not always worth more: a 5p is small but is worth more than a 2p.
+m.mo.total20 :: Start with the coin worth the most. | Count on for each of the other coins.
+m.mo.total :: Start with the coins worth the most. | Add them one at a time, keeping count. | Remember £1 is 100p.
+m.mo.change :: Change is what you paid take away what it cost. | Count up from the price to the money you gave. | Go to the next ten first, then jump to the total.
+m.mo.pounds :: Line up the pounds and the pence. | Add or take away the pence first. | 100p makes another £1.
+m.mo.problems :: Work out what the first items cost altogether. | Add the other item to get the total. | Take the total away from the money paid.
+m.mo.multi :: Work out each part: how many × the price. | Add the parts to get the total cost. | Take it away from the money paid.
+m.ti.oclock :: The short hand shows the hour. | Long hand on 12 means o'clock. | Long hand on 6 means half past, and the short hand is half way to the next hour.
+m.ti.days :: Say the days or months in order in your head. | "Before" is the one you say just before it. "After" is the next one. | After Sunday comes Monday. After December comes January.
+m.ti.quarter :: Long hand on 3 is quarter past. | Long hand on 9 is quarter to the next hour. | Then read the hour from the short hand.
+m.ti.five :: Each number on the clock is 5 minutes for the long hand. | On the right-hand side, it is "past" the hour. | On the left-hand side, it is "to" the next hour.
+m.ti.facts :: 60 seconds in a minute. 60 minutes in an hour. 24 hours in a day. | 7 days in a week. 12 months in a year. | 365 days in a year, and 366 in a leap year.
+m.ti.minute :: Count in fives round to the number just before the long hand. | Then count on in ones for the small marks. | Read the hour the short hand has just passed.
+m.ti.duration :: Count on from the start time to the next o'clock. | Then count on from there to the end time. | Add the two parts together. An hour is 60 minutes.
+m.ti.24h :: Morning times look the same: 6:30 am is 06:30. | For afternoon and evening, add 12 to the hour: 7:45 pm is 19:45. | Midnight is 00:00 and midday is 12:00.
+m.ti.convert :: Remember the fact, such as 60 minutes in an hour. | Going to a smaller unit: multiply. | Going to a bigger unit: divide.
+m.ti.timetable :: Find the row for the place and the column for the bus. | Put your finger where they meet. | For how long, count on from the first time to the second.
+m.me.compare :: Think of the real things side by side. | Taller means it reaches higher up. | Heavier means it is harder to lift.
+m.me.ruler :: Check that the bar starts at 0. | Look at where the other end is. | Read the number there: that is the length in cm.
+m.me.units :: Long things: metres or kilometres. Small things: centimetres or millimetres. | How heavy: grams or kilograms. | How much liquid: millilitres or litres.
+m.me.scales :: Find two numbers next to each other on the scale. | Count the spaces between them to see what each mark is worth. | Count up to the arrow.
+m.me.convert3 :: 1 km = 1,000 m. 1 m = 100 cm. 1 cm = 10 mm. | 1 kg = 1,000 g. 1 litre = 1,000 ml. | Going to a smaller unit: multiply.
+m.me.perimeter :: Perimeter is the distance all the way round. | Add all the sides. | A rectangle has two long sides and two short sides.
+m.me.area :: Area is the space inside. | Count the squares, or multiply the number of rows by the number in each row.
+m.me.convert4 :: Remember how many small units are in one big unit. | Multiply by 10, 100 or 1,000 by moving the digits left. | 3.7 kg is 3.7 × 1,000 g.
+m.me.area5 :: Area of a rectangle = length × width. | For a missing side, divide the area by the side you know. | Perimeter is all the sides added up.
+m.me.volume :: Volume of a cuboid = length × width × height. | Area of a triangle = base × height ÷ 2. | Area is in squares (cm²). Volume is in cubes (cm³).
+m.sh.2d :: Count the sides. | 3 sides: triangle. 4 equal sides: square. No straight sides: circle.
+m.sh.2dmore :: Count the straight sides. | 5 is a pentagon. 6 is a hexagon. 8 is an octagon. | A semicircle is half a circle.
+m.sh.3d :: Look at the faces. | A cube has 6 square faces. A cuboid is like a box. | A sphere is a ball. A cylinder is a tin. A cone has a point.
+m.sh.turns :: Clockwise is the way clock hands go. | A quarter turn is like going from 12 to 3. | A half turn points you the opposite way. | A three-quarter turn is three quarter turns.
+m.sh.props2d :: Put your finger on one side and count round. | Corners are where two sides meet. | A shape with straight sides has the same number of sides and corners.
+m.sh.props3d :: Faces are the flat parts. | Edges are where two faces meet. | Vertices are the corners.
+m.sh.symmetry :: Imagine folding along the dotted line. | If both halves match exactly, it is a line of symmetry.
+m.sh.rightangles :: A right angle is a square corner, like the corner of a book. | Sharper than that is smaller. | More open than that is bigger.
+m.sh.lines :: Parallel lines never meet, like train tracks. | Perpendicular lines meet at a right angle. | Horizontal goes across. Vertical goes up and down.
+m.sh.angles4 :: Acute: smaller than a right angle. | Right angle: exactly 90°. | Obtuse: bigger than a right angle, but less than a straight line.
+m.sh.triangles :: Equilateral: all 3 sides equal. Isosceles: 2 equal. Scalene: none equal. | Parallelogram: 2 pairs of parallel sides. Trapezium: only 1 pair. | Rhombus: 4 equal sides, like a pushed-over square.
+m.sh.coords :: Go along first, then up. | "Along the corridor, then up the stairs." | Write it as (along, up).
+m.sh.degrees :: Angles on a straight line add up to 180°. | Angles round a point add up to 360°. | Take away the angles you know.
+m.sh.polygons :: 5 sides: pentagon. 6: hexagon. 7: heptagon. | 8: octagon. 9: nonagon. 10: decagon. | A regular polygon has equal sides and equal angles.
+m.sh.triangle6 :: The angles in a triangle always add up to 180°. | Add the two you know. | Take that away from 180°.
+m.st.tally :: Each bundle with a line through it is 5. | Count the bundles in fives. | Then add the lines left over.
+m.st.picto :: Find the right row. | Count the pictures in it. Each one is worth 1.
+m.st.bar :: Find the bar for the thing you want. | Look across from the top of the bar to the number. | "How many more" means take away. "Altogether" means add.
+m.st.pictokey :: Read the key: how many is each picture worth? | Count the pictures, then multiply. | Half a picture is worth half as much.
+m.st.line :: Find the time along the bottom. | Go up to the line, then across to read the number. | For a difference, read both and take away.
+m.st.table :: Find the right row and the right column. | Read where they cross. | Check whether you need one number, a total or a difference.
+m.st.mean :: Add all the numbers together. | Count how many numbers there are. | Divide the total by how many.
+m.ps.pattern :: Say the pattern out loud. | Find the part that repeats. | Work out where you are in it to see what comes next.
+m.ps.word1 :: Picture the story. | Is it getting bigger or smaller? | Bigger means add. Smaller means take away.
+m.ps.numpattern :: Look at two numbers next to each other. | Going up means add. Going down means take away. | Check that the rule works for all the numbers.
+m.ps.puzzles :: Start from the answer and work backwards. | Undo the last thing first. | Adding undoes taking away. Dividing undoes multiplying.
+m.ps.logic :: Start with a sensible guess. | Check it against every clue. | Too big or too small? Change your guess and try again.
+m.ps.algebra :: The box or letter stands for a number. | 4n means 4 times n. | To find a missing number, undo each step, starting with the last.
+m.ps.ratio :: Find how many times bigger the new amount is. | Multiply everything by that same number.
+ph.p2a :: Say each sound: s, a, t, p, i, n, m, d. | Push the sounds together to hear the word.
+ph.p2b :: Say each sound, then blend them. | ck makes one sound, at the end of words like "duck". | An alien word sounds fine but doesn't mean anything.
+ph.p2c :: Say each sound, then blend them. | ff, ll and ss are two letters but only one sound.
+ph.p3a :: Say each sound, then blend them. | qu is two letters that say "kw", as in "queen". | x sounds like "ks", as in "box".
+ph.p3b :: Two letters can make one sound. | ch in chip, sh in ship, th in thin, ng in ring. | Spot the pair first, then blend.
+ph.p3c :: ai in rain, ee in see, igh in night, oa in boat, oo in moon or book. | Spot the letters that work together, then blend.
+ph.p3d :: ar in car, or in fork, ur in fur, ow in cow, oi in coin. | Spot the letters that work together, then blend.
+ph.p3e :: ear in hear, air in hair, ure in pure, er in ladder. | Spot the letters that work together, then blend.
+ph.p4a :: Say every sound at the end of the word. | In "lunch" you can hear n and then ch. | Say it slowly so you don't miss one.
+ph.p4b :: Say every sound at the start of the word. | In "frog" you can hear f and then r. | Say it slowly so you don't miss one.
+ph.p5a :: ay in play, ou in cloud, ie in pie, ea in sea. | Find those letters first, then blend the word.
+ph.p5b :: oy in boy, ir in bird, ue in blue, aw in saw. | Find those letters first, then blend the word.
+ph.p5c :: wh in when, ph in photo, ew in new, oe in toe, au in August, ey in key. | Find those letters first, then blend the word.
+ph.p5d :: The e at the end is silent. | It makes the vowel say its name: hop becomes hope. | So look for vowel, letter, e.
+ph.p5e :: One sound can be spelt in different ways. | The long a sound can be ai, ay or a-e. | At the end of a word it is usually ay, not ai.
+ph.p5f :: The same letters can make different sounds. | ow says one sound in "cow" and another in "snow". | Try one. If it isn't a real word, try the other.
+ph.check :: Say each sound, then blend. | A real word means something. | An alien word is made up, so just read the sounds.
+s.y1.cew1 :: These are tricky words: they don't sound how they are spelt. | Say the word, then say the letters out loud. | Find the tricky bit and remember it.
+s.y1.cew2 :: Say the word, then say the letters out loud. | Find the tricky bit and remember it. | Cover it, write it, then check.
+s.y1.cew3 :: Say the word, then say the letters out loud. | Find the tricky bit. Friend has "fri" then "end". | Cover it, write it, then check.
+s.y1.days :: Every day starts with a capital letter. | Every day ends with "day". | Wednesday is tricky. Say it as Wed-nes-day.
+s.y2.cew1 :: Say the word, then say the letters. | Door, floor and poor all end in oor. | Because: Big Elephants Can Always Understand Small Elephants.
+s.y2.cew2 :: Say the word, then say the letters. | Cold, gold, hold and told all have the same ending. | Cover it, write it, then check.
+s.y2.cew3 :: Say the word, then say the letters. | Could, would and should all end in ould: Oh U Lucky Duck. | Cover it, write it, then check.
+s.y2.cew4 :: Say the word, then say the letters. | Who and whole start with a silent w. | Cover it, write it, then check.
+s.y34.list1 :: Break the word into beats. | Say it the way it is spelt: bus-i-ness. | Look out for double letters.
+s.y34.list2 :: Break the word into beats. | Say it the way it is spelt: diff-er-ent. | Cover it, write it, then check.
+s.y34.list3 :: Break the word into beats. | Say every letter: Feb-ru-ary. | Cover it, write it, then check.
+s.y34.list4 :: Break the word into beats. | Look for a small word inside: is-land, know-ledge. | Cover it, write it, then check.
+s.y34.list5 :: Break the word into beats. | Look for the letters you can't hear. | Cover it, write it, then check.
+s.y34.list6 :: Break the word into beats. | There is "a rat" in sep-a-rat-e. | Cover it, write it, then check.
+s.y56.list1 :: Break the word into beats. | Accommodate has room for two cs and two ms. | Cover it, write it, then check.
+s.y56.list2 :: Break the word into beats. | Look for a word inside: con-science. | Cover it, write it, then check.
+s.y56.list3 :: Break the word into beats. | Say every beat: mis-chie-vous has three, not four. | Cover it, write it, then check.
+s.y56.list4 :: Break the word into beats. | Necessary has one collar and two sleeves: one c, two s. | Cover it, write it, then check.
+s.y56.list5 :: Break the word into beats. | Rhythm Helps Your Two Hips Move spells rhythm. | Cover it, write it, then check.
+s.y1.plural :: To make more than one, usually just add s. | After s, x, z, ch and sh, add es: foxes, wishes. | If you hear an extra beat, "iz", it is es.
+s.y1.ing :: Add ing, ed or er straight on the end. | The first word doesn't change: jump, jumping, jumped.
+s.y1.un :: un at the start means "not", or undoing something. | Just add it to the front: un + happy = unhappy.
+s.y2.dge :: Straight after a short vowel, use dge: badge, hedge, fudge. | After anything else, use ge: age, huge, orange.
+s.y2.le :: le is the most common ending: table, apple. | el often comes after m, n, r, s, v, w: camel, tunnel, travel. | al is common in describing words: metal, hospital, animal.
+s.y2.ies :: If there is a consonant before the y, change y to i. | Then add es or ed: cry, cries, cried. | Before ing, keep the y: crying.
+s.y2.ing2 :: If the word ends in e, drop the e: hike, hiking. | A short vowel then one consonant? Double it: pat, patting. | Otherwise, just add the ending.
+s.y2.suffix :: Add the ending straight on: care, careful. | If the word ends in consonant + y, change y to i: happy, happiness. | The ending ful has only one l.
+s.y2.tion :: The "shun" sound at the end is usually spelt tion. | station, fiction, motion, action.
+s.y2.contract :: The apostrophe goes where letters are missing. | did not becomes didn't: the o has gone. | I will becomes I'll: the wi has gone.
+s.y2.homo :: These words sound the same but mean different things. | there is a place, their means it belongs to them, they're means they are. | Read the sentence and think about the meaning.
+s.y2.silent :: Some words start with a letter you can't hear. | kn: knee, knock. gn: gnat, gnaw. wr: write, wrong.
+s.y34.prefix :: A prefix goes on the front and changes the meaning. | dis, mis, un and in often mean "not" or "wrongly". | Use il before l, ir before r, im before m or p. | The main word doesn't change: dis + agree = disagree.
+s.y34.ation :: ation turns a doing word into a naming word. | If the word ends in e, drop it first: admire, admiration.
+s.y34.ly :: Usually just add ly: sad, sadly. | Consonant + y: change y to i: happy, happily. | Ends in le: change le to ly: gentle, gently. | Ends in ic: add ally: basic, basically.
+s.y34.ous :: ous means "full of": poison, poisonous. | Drop a final e: fame, famous. | our becomes or: humour, humorous. | Keep the e after a soft g: courageous.
+s.y34.sion :: tion is the most common: invent, invention. | ssion if the word ends in ss or mit: discuss, discussion. | sion if it ends in d or se: extend, extension. | cian if it ends in c or cs: music, musician.
+s.y34.sure :: sure sounds like "zhuh": treasure, measure. | ture sounds like "chuh": picture, nature. | Say the word slowly and listen.
+s.y34.y :: Sometimes y in the middle says "i": gym, myth, Egypt. | Sometimes ou says "u": young, touch, double.
+s.y34.ch :: ch can say "k": chorus, echo. It can also say "sh": chef, machine. | gue and que end words like league and antique. | sc can say "s": science, scene.
+s.y34.ei :: The long a sound can be ei, eigh or ey. | vein, eight, they.
+s.y34.homo :: These words sound the same but mean different things. | Think about what the sentence means. | who's means "who is". whose means "belonging to who".
+s.y34.apos :: One owner: add 's, as in the girl's bag. | Many owners ending in s: add just the apostrophe, as in the girls' bags. | Plurals without s: add 's, as in the children's toys.
+s.y56.cious :: If the root word ends in ce, use cious: space, spacious. | Otherwise it is often tious: ambitious, nutritious. | Learn the odd ones, such as anxious.
+s.y56.cial :: After a vowel, usually cial: special, social. | After a consonant, usually tial: partial, essential. | Watch for the odd ones: initial, financial.
+s.y56.ant :: If there is a matching ation word, use ant or ance: observation, observant. | After a soft c, soft g or qu, use ent or ence: innocent, frequent. | Others just need learning.
+s.y56.ible :: If you can hear a whole word first, it is usually able: enjoyable. | If not, it is often ible: possible, terrible. | Keep the e after a soft c or g: noticeable.
+s.y56.fer :: Say the new word. Is "fer" still the strong part? | Yes: double the r, as in referring. | No: just one r, as in reference.
+s.y56.ie :: For the "ee" sound: i before e, except after c. | believe, field, but ceiling, receive. | Learn the odd ones: protein, seize.
+s.y56.ough :: ough can say lots of sounds: bought, tough, cough, though, through, plough. | Read the sentence to find which word makes sense. | Learn them in groups that rhyme.
+s.y56.homo :: These words sound the same or nearly the same. | Think about the meaning in the sentence. | advice and practice (with c) are nouns. advise and practise (with s) are verbs.
+s.y56.silent :: Some letters are there but you can't hear them. | doubt has a b, island has an s, knight has a k and gh. | Say the silent letter in your head to remember it.
+g.y1.caps :: A sentence starts with a capital letter. | It ends with a full stop. | Other words don't need capitals unless they are names.
+g.y1.names :: Names of people and places start with a capital. | So do days and months. | The word I is always a capital.
+g.y1.endmark :: A telling sentence ends with a full stop. | An asking sentence ends with a question mark. | A loud or surprised sentence ends with an exclamation mark.
+g.y1.and :: "and" can join two short sentences into one. | Take out the first full stop. | The second part loses its capital letter, unless it is a name or I.
+g.y2.class :: A noun names a person, place or thing. | A verb is a doing or being word. | An adjective describes a noun.
+g.y2.conj :: Read both parts and think how they fit. | because gives a reason. but shows a surprise. or gives a choice. | when tells you the time. if says what needs to happen first.
+g.y2.tense :: Look for clue words: yesterday, now, every day. | Past means it has happened. Present means it happens now. | is + ing means it is happening right now.
+g.y2.apos :: Who does it belong to? | Write their name or word, then add 's. | the kite belonging to the boy: the boy's kite.
+g.y2.commas :: Put a comma between the things in a list. | Use "and" before the last thing, with no comma there.
+g.y2.types :: A statement tells you something. | A question asks something. | A command tells you to do something. | An exclamation starts with What or How and ends with !
+g.y2.er :: Comparing two things: add er. | Comparing three or more: add est. | "than" is a clue for er. "the" is a clue for est.
+g.y3.class2 :: Noun: a thing. Verb: a doing word. Adjective: describes a noun. | Adverb: tells you how, when or where something is done. | Many adverbs end in ly.
+g.y3.prep :: A preposition tells you where or when. | Under, behind, inside, before, after, during. | Try it in the sentence: does it tell you where or when?
+g.y3.aan :: Listen to the first sound of the next word. | A vowel sound: use an. | Any other sound: use a. | It is the sound that counts: an hour, a unicorn.
+g.y3.conj3 :: although shows a surprise. | until means "up to the time". | while means "at the same time". | since can mean "from that time", or "because".
+g.y3.perfect :: Use has or have plus the past form of the verb. | He, she and it use has. I, you, we and they use have. | It means it happened, and it still matters now.
+g.y3.speech :: Speech marks go round the words that are said. | Start the speech with a capital letter. | Put a comma, ? or ! before the closing speech marks.
+g.y3.wordfam :: Words in a family share a root and a meaning. | sign, signal, signature all share "sign". | Look for the shared part, then check the meaning matches.
+g.y4.fronted :: A fronted adverbial starts the sentence and tells you when, where or how. | Put a comma straight after it. | Under the bridge, the door creaked open.
+g.y4.pronoun :: A pronoun stands in for a noun: he, she, it, they. | A possessive pronoun shows who owns it: his, hers, theirs. | its (no apostrophe) means belonging to it.
+g.y4.standard :: Standard English is what we use in writing. | I was, he was, but we were, they were. | "I did it", not "I done it". "Those books", not "them books".
+g.y4.det :: A determiner comes before a noun. | the, a, an, this, those, my, some, every, three. | It tells you which one, whose, or how many.
+g.y5.relative :: A relative clause gives more about a noun. | who for people, which for things, where for places. | whose shows something belongs to someone. when is for times.
+g.y5.modal :: Modal verbs show how certain something is. | will and must are certain. | might, may and could are only possible.
+g.y5.paren :: Extra information can be taken out and the sentence still works. | Put a comma, bracket or dash on both sides of it. | Check: read it without the extra part.
+g.y5.advposs :: These adverbs tell you how likely something is. | certainly and definitely mean sure. | perhaps, maybe and possibly mean not sure.
+g.y6.passive :: Active: the subject does the action. The dog chased the cat. | Passive: the action is done to the subject. The cat was chased by the dog. | Look for was or were, and sometimes "by".
+g.y6.subj :: The subjunctive is used in very formal writing. | After "It is important that he", use the plain verb: arrive, not arrives. | "If I were you", not "If I was you".
+g.y6.colon :: A semi-colon joins two complete sentences that are closely linked. | A colon introduces a list or an explanation. | What comes before a colon must be a complete sentence.
+g.y6.formal :: Formal writing avoids slang and shortened words. | It uses precise words: purchase, not get. | Ask: would you write this to a head teacher?
+r.s.y0 :: Read each word slowly. | Read the whole sentence again. | Find the word that answers the question.
+r.s.y1 :: Read it all first. | Read the question. | Look back and find the part that tells you.
+r.p.y1 :: Read the whole story first. | Then read the question. | Go back and find the words that give you the answer.
+r.p.y2 :: Read it all the way through first. | Pick out the important word in the question and look for it. | If it isn't there word for word, look for clues.
+r.p.y3 :: Read it all first, then the question. | Scan the text for the key word. | For "why" and "how do you know", look for clues about feelings and actions.
+r.p.y4 :: Read the text, then the question, then go back. | Find proof in the text for your answer. | Cross out the answers that can't be right.
+r.p.y5 :: Read the text, then the question, then go back. | Find proof for your answer. | For word meanings, read the sentences before and after.
+r.p.y6 :: Read the text, then the question, then go back. | Decide if the answer is stated or if you have to work it out. | Check each choice against the text, not just your own ideas.
+r.v.opp1 :: Opposites are as different as can be. | Hot and cold. Up and down. | Say "not..." and think what would fit.
+r.v.syn2 :: Find a word that could swap places in a sentence. | big and large mean the same.
+r.v.syn3 :: A synonym means nearly the same. | Put each word in a sentence. Does the meaning stay the same? | Watch out for opposites put there to trick you.
+r.v.ant3 :: An antonym means the opposite. | First think what the word means. | Then find the word that means the reverse, not the same.
+r.v.meaning4 :: Read the whole sentence. | Look for clues around the word. | Try each answer in place of the word. Which one makes sense?
+r.f.figurative :: A simile compares using "like" or "as". | A metaphor says something is something else. | Personification makes a thing act like a person.
+r.v.syn5 :: A synonym means nearly the same. | Think of the word in a sentence you know. | Look for parts you recognise in long words.
+r.v.ant5 :: An antonym means the opposite. | Say what the word means in your own words first. | Then find the reverse.
+r.v.idioms :: An idiom doesn't mean what the words say. | Think when someone might say it. | Pick the meaning, not the picture.
+vr.odd2 :: Say what each thing is. | Find what most of them have in common. | The odd one out doesn't fit that group.
+vr.odd5 :: Say what each word means. | Find the words that mean nearly the same. | The one left over is the odd one out.
+vr.compound3 :: Put the two words together and say them. | Is it a real word? | Try each pair until one works: tree + house = treehouse.
+vr.analogy3 :: Say how the first two are linked. | Day is the opposite of night. | Use the same link for the second pair.
+vr.order3 :: Look at the first letter of each word. | If two start the same, look at the second letter. | Write them in order, then find the place you were asked for.
+vr.logic3 :: Draw a line and put the names on it. | Add one clue at a time. | Read the answer from your line.
+vr.analogy4 :: Make a sentence that links the first pair: a lamb is a young sheep. | Use the same sentence for the second pair: a calf is a young...
+vr.hidden4 :: Look where one word ends and the next one begins. | Run your finger along, reading four letters at a time. | Ignore the spaces.
+vr.missing3 :: Try each letter at the end of the first word. | Then check that it starts the second word too. | It must work for both.
+vr.move5 :: Cover one letter at a time in the first word. Is what's left a real word? | Then try that letter in the second word. | Both must be real words.
+vr.closest5 :: Take the first word and test it against each word in the other group. | Would they swap in a sentence? | Then do the same with the next word.
+vr.alpha3 :: Write the alphabet out: A B C D E... | Count the jump from one letter to the next. | Use the same jump again.
+vr.numseq3 :: Work out the difference between each pair. | If it is the same every time, use it again. | Check your rule on all the numbers.
+vr.numseq4 :: Work out the differences first. | If they aren't the same, are they growing? Or is it doubling? | There may be two patterns taking turns.
+vr.code4 :: Compare the first letter with its code letter. | How many steps along the alphabet, and which way? | Check on the next letter, then use the same steps. | To crack a code, go the other way.
+vr.numcode5 :: A = 1, B = 2, and so on up to Z = 26. | Write the number above each letter. | Add them up.
+vr.pairs5 :: Look at the first letters only and find their jump. | Then look at the second letters only. | Put the two answers together.
+vr.equation5 :: Swap each letter for its number. | Work out the sum. | Find which letter has that number.
+nvr.seq3 :: Look at one thing at a time: shape, turn, shading, dots. | What changes from one picture to the next? | Make the same change to the last one.
+nvr.odd3 :: Look at one thing at a time: shape, size, shading, which way it faces. | Find what most of them share. | The odd one out breaks that rule.
+nvr.reflect4 :: A reflection is flipped, like in a mirror. | Parts near the mirror line stay near it. | Parts far away stay far away, on the other side.
+nvr.rotate4 :: Turn the picture in your head, or turn your head. | A turned shape is never flipped. | Check which way the bits stick out.
+nvr.matrix5 :: See how the first shape changes into the second. | Did it turn, flip, or change shading? | Make the same change to the third shape.
+`;
+  const M = {};
+  for (const line of RAW.split('\n')) { const i = line.indexOf(' :: '); if (i > 0) M[line.slice(0, i).trim()] = line.slice(i + 4).split(' | ').map((x) => x.trim()).filter(Boolean); }
+  TT.LESSONS = M;
+})();
+
+/* ---- working.js ---- */
+/* working.js — step-by-step working for a particular question, using its own numbers.
+   TT.working(skillId, q) returns a list of short steps ending with the answer, or null if there is nothing better than the skill's lesson. */
+(function () {
+  const G = typeof window !== 'undefined' ? window : globalThis;
+  const TT = G.TT;
+  const c = (n) => (Number.isInteger(n) ? n.toLocaleString('en-GB') : String(TT.round(n, 6))).replace('-', '−');
+  const frac = (h) => String(h).replace(/<span[^>]*class="fr[^"]*"[^>]*>\s*<span>(.*?)<\/span>\s*<span>(.*?)<\/span>\s*<\/span>/g, ' $1/$2 ');
+  const plain = (h) => frac(h || '').replace(/<svg[\s\S]*?<\/svg>/g, ' ').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+  TT.plainQ = (q) => plain(q.ph || q.prompt || '');
+  const NUM = /−?\d[\d,]*(?:\.\d+)?/g;
+  const toN = (s) => Number(String(s).replace(/,/g, '').replace('−', '-'));
+  const nums = (t) => (t.match(NUM) || []).map(toN);
+  const COL = ['ones', 'tens', 'hundreds', 'thousands', 'ten thousands', 'hundred thousands', 'millions', 'ten millions'];
+  const p = (n) => TT.money(n);
+
+  /* ---- adding and taking away ---- */
+  function add(a, b) {
+    if (b > a) [a, b] = [b, a];
+    if (b < 10) {
+      const o = a % 10;
+      if (o && o + b > 10) return [`Go from ${c(a)} to the next ten: add ${10 - o} to get ${c(a + 10 - o)}.`, `You still have ${b - (10 - o)} to add: ${c(a + 10 - o)} + ${b - (10 - o)} = ${c(a + b)}.`];
+      return [`Start at ${c(a)} and count on ${b}.`, `${c(a)} + ${b} = ${c(a + b)}`];
+    }
+    if (a < 100 && b < 100) {
+      const ta = a - (a % 10), tb = b - (b % 10), oa = a % 10, ob = b % 10;
+      if (!ob) return [`Add the tens: ${ta} + ${tb} = ${ta + tb}.`, `Put the ones back: ${ta + tb} + ${oa} = ${a + b}.`];
+      return [`Add the tens: ${ta} + ${tb} = ${ta + tb}.`, `Add the ones: ${oa} + ${ob} = ${oa + ob}.`, `Put them together: ${ta + tb} + ${oa + ob} = ${a + b}.`];
+    }
+    return null;
+  }
+  function sub(a, b) {
+    if (b < 10) {
+      const o = a % 10;
+      if (o < b && o > 0) return [`Go back from ${c(a)} to the ten below: take away ${o} to get ${c(a - o)}.`, `You still have ${b - o} to take away: ${c(a - o)} − ${b - o} = ${c(a - b)}.`];
+      return [`Start at ${c(a)} and count back ${b}.`, `${c(a)} − ${b} = ${c(a - b)}`];
+    }
+    if (a < 100) {
+      const tb = b - (b % 10), ob = b % 10;
+      if (!ob) return [`Take away the tens: ${a} − ${tb} = ${a - b}.`, 'The ones stay the same.', `${a} − ${b} = ${a - b}`];
+      return [`Take away the tens: ${a} − ${tb} = ${a - tb}.`, `Then take away the ones: ${a - tb} − ${ob} = ${a - b}.`];
+    }
+    return null;
+  }
+  function colAdd(list) {
+    const n = Math.max(...list.map((x) => String(x).length)), out = []; let carry = 0, tot = list.reduce((a, b) => a + b, 0);
+    for (let i = 0; i < n; i++) {
+      const ds = list.map((x) => Math.floor(x / 10 ** i) % 10), s = ds.reduce((a, b) => a + b, 0) + carry;
+      out.push(`${TT.cap(COL[i])}: ${ds.join(' + ')}${carry ? ` + ${carry} carried` : ''} = ${s}.${s > 9 ? (i === n - 1 ? ` Write ${s}.` : ` Write ${s % 10}, carry ${Math.floor(s / 10)}.`) : ''}`);
+      carry = Math.floor(s / 10);
+    }
+    out.push(`${list.map(c).join(' + ')} = ${c(tot)}`);
+    return out;
+  }
+  function colSub(a, b) {
+    const n = String(a).length, A = String(a).split('').reverse().map(Number), out = [];
+    for (let i = 0; i < n; i++) {
+      const d = Math.floor(b / 10 ** i) % 10;
+      if (i === n - 1 && A[i] === 0 && d === 0) break;
+      if (A[i] < d) { let k = i + 1; while (A[k] === 0) { A[k] = 9; k++; } A[k]--; A[i] += 10; out.push(`${TT.cap(COL[i])}: you can't do ${A[i] - 10} − ${d}, so exchange from the ${COL[k]}. ${A[i]} − ${d} = ${A[i] - d}.`); }
+      else out.push(`${TT.cap(COL[i])}: ${A[i]} − ${d} = ${A[i] - d}.`);
+    }
+    out.push(`${c(a)} − ${c(b)} = ${c(a - b)}`);
+    return out;
+  }
+  function easyOrCol(a, op, b) {
+    if (a % 1000 === 0 && b % 1000 === 0) { const r = op === '+' ? a + b : a - b; return [`Work in thousands: ${c(a / 1000)} ${op} ${c(b / 1000)} = ${c(r / 1000)}.`, `So the answer is ${c(r / 1000)} thousand, which is ${c(r)}.`]; }
+    return op === '+' ? colAdd([a, b]) : colSub(a, b);
+  }
+  const small = (a, op, b) => (op === '+' ? add(a, b) : sub(a, b)) || easyOrCol(a, op, b);
+
+  /* ---- times tables ---- */
+  // a tip for a × b, building on an easier fact
+  TT.tableTip = function (a, b) {
+    const order = [0, 1, 10, 2, 5, 11, 9, 4, 3, 6, 12, 8, 7];
+    let x = a, y = b; if (order.indexOf(b) < order.indexOf(a)) { x = b; y = a; } // x is the easier table
+    const A = x * y;
+    switch (x) {
+      case 0: return ['Anything times 0 is 0.', `${a} × ${b} = 0`];
+      case 1: return ['Anything times 1 stays the same.', `${a} × ${b} = ${A}`];
+      case 10: return [`10 lots of ${y}: move the digits one place and put a 0 in the ones.`, `${a} × ${b} = ${A}`];
+      case 2: return [`2 times is double. Double ${y} is ${A}.`, `${a} × ${b} = ${A}`];
+      case 5: return [`5 times is half of 10 times. 10 × ${y} = ${10 * y}.`, `Half of ${10 * y} is ${A}.`, `${a} × ${b} = ${A}`];
+      case 11: return y < 10 ? [`11 × ${y}: write the ${y} twice.`, `${a} × ${b} = ${A}`] : [`10 × ${y} = ${10 * y}.`, `Add one more ${y}: ${10 * y} + ${y} = ${A}.`, `${a} × ${b} = ${A}`];
+      case 9: return [`10 × ${y} = ${10 * y}.`, `Take away one ${y}: ${10 * y} − ${y} = ${A}.`, `${a} × ${b} = ${A}`];
+      case 4: return [`Double ${y} is ${2 * y}.`, `Double it again: ${A}.`, `${a} × ${b} = ${A}`];
+      case 3: return [`Double ${y} is ${2 * y}.`, `Add one more ${y}: ${2 * y} + ${y} = ${A}.`, `${a} × ${b} = ${A}`];
+      case 6: return [`5 × ${y} = ${5 * y}.`, `Add one more ${y}: ${5 * y} + ${y} = ${A}.`, `${a} × ${b} = ${A}`];
+      case 12: return [`10 × ${y} = ${10 * y} and 2 × ${y} = ${2 * y}.`, `${10 * y} + ${2 * y} = ${A}.`, `${a} × ${b} = ${A}`];
+      case 8: return [`Double ${y} is ${2 * y}.`, `Double it again: ${4 * y}.`, `And once more: ${A}.`, `${a} × ${b} = ${A}`];
+      default: return [`5 × ${y} = ${5 * y} and 2 × ${y} = ${2 * y}.`, `${5 * y} + ${2 * y} = ${A}.`, `${a} × ${b} = ${A}`];
+    }
+  };
+  const div = (a, b) => [`Turn it round: ${b} times what makes ${a}?`, `${b} × ${a / b} = ${a}`, `So ${a} ÷ ${b} = ${a / b}`];
+  const timesOp = (a, op, b) => (op === '×' ? TT.tableTip(a, b) : div(a, b));
+
+  function shortMult(a, b) {
+    const ds = String(a).split('').reverse().map(Number), out = []; let carry = 0;
+    ds.forEach((d, i) => { const s = d * b + carry, last = i === ds.length - 1; out.push(`${TT.cap(COL[i])}: ${d} × ${b}${carry ? ` = ${d * b}, + ${carry} carried` : ''} = ${s}.${s > 9 && !last ? ` Write ${s % 10}, carry ${Math.floor(s / 10)}.` : ''}`); carry = Math.floor(s / 10); });
+    out.push(`${c(a)} × ${b} = ${c(a * b)}`); return out;
+  }
+  function shortDiv(a, b, remOnly) {
+    const ds = String(a).split('').map(Number), out = []; let rem = 0, started = false;
+    ds.forEach((d) => { const v = rem * 10 + d, q = Math.floor(v / b); if (!started && !q) { rem = v; return; } started = true; out.push(`${b} into ${v} goes ${q} time${q === 1 ? '' : 's'}${v % b ? `, with ${v % b} left over` : ' exactly'}.`); rem = v % b; });
+    const q = Math.floor(a / b); out.push(remOnly ? `${c(a)} ÷ ${b} = ${c(q)} remainder ${a % b}, so the remainder is ${a % b}` : `${c(a)} ÷ ${b} = ${c(q)}${a % b ? ` remainder ${a % b}` : ''}`); return out;
+  }
+  function longDiv(a, b) {
+    const out = [], q = a / b, t = Math.floor(q / 10) * 10, o = q % 10;
+    if (t) { out.push(`${b} × ${t} = ${c(b * t)}.`); if (o) out.push(`Take that away: ${c(a)} − ${c(b * t)} = ${c(a - b * t)}.`); }
+    if (o) out.push(`${b} × ${o} = ${c(b * o)}.`);
+    out.push(t && o ? `${t} + ${o} = ${q}, so ${c(a)} ÷ ${b} = ${q}` : `So ${c(a)} ÷ ${b} = ${q}`); return out;
+  }
+  const shift = (t) => { const m = t.match(/([\d.,]+) ([×÷]) (10{1,3}|1,000)/); if (!m) return null; const a = toN(m[1]), k = toN(m[3]), n = Math.round(Math.log10(k)), r = m[2] === '×' ? a * k : a / k; return [`${m[2] === '×' ? 'Multiplying' : 'Dividing'} by ${c(k)} moves every digit ${n} place${n > 1 ? 's' : ''} to the ${m[2] === '×' ? 'left' : 'right'}.`, `${m[1]} becomes ${c(TT.round(r, 6))}.`]; };
+
+  /* ---- order of operations ---- */
+  function bodmas(t) {
+    let e = t.split('=')[0].trim(); const out = []; let m;
+    const calc = (a, op, b) => (op === '+' ? a + b : op === '−' ? a - b : op === '×' ? a * b : a / b);
+    let g = 0;
+    while (g++ < 8) {
+      if ((m = e.match(/\((−?[\d.]+) ([+−×÷]) (−?[\d.]+)\)/))) { const v = calc(toN(m[1]), m[2], toN(m[3])); out.push(`Brackets first: ${m[1]} ${m[2]} ${m[3]} = ${c(v)}.`); e = e.replace(m[0], c(v)); continue; }
+      if ((m = e.match(/([\d.]+)²/))) { const v = toN(m[1]) ** 2; out.push(`Then the square: ${m[1]}² = ${c(v)}.`); e = e.replace(m[0], c(v)); continue; }
+      if ((m = e.match(/(−?[\d.]+) ([×÷]) (−?[\d.]+)/))) { const v = calc(toN(m[1]), m[2], toN(m[3])), only = e.trim() === m[0]; out.push(`${only ? 'Then' : 'Multiply and divide before adding and taking away:'} ${m[0]} = ${c(v)}.`); e = e.replace(m[0], c(v)); continue; }
+      if ((m = e.match(/(−?[\d.]+) ([+−]) (−?[\d.]+)/))) { const v = calc(toN(m[1]), m[2], toN(m[3])); out.push(`Then ${m[0]} = ${c(v)}.`); e = e.replace(m[0], c(v)); continue; }
+      break;
+    }
+    return out.length ? out : null;
+  }
+
+  const fr = (s) => { const m = String(s).match(/(\d+)\/(\d+)/); return m ? [Number(m[1]), Number(m[2])] : null; };
+  const allFr = (t) => (t.match(/\d+\/\d+/g) || []).map(fr);
+  const ansText = (q) => { if (q.type === 'choice') { const o = q.options.find((x) => x.k === q.answer) || {}; return plain(o.h || o.t); } return TT.answerText(q); };
+  const wayUp = (a, b) => { // counting up to give change, in pence
+    const out = []; let x = a; const go = (to) => { if (to > x && to <= b) { out.push(`From ${p(x)} to ${p(to)} is ${p(to - x)}.`); x = to; } };
+    go(Math.ceil(a / 10) * 10); if (x < b) go(Math.min(b, Math.ceil(x / 100) * 100)); if (x < b) go(b);
+    return out;
+  };
+  const clock = (m) => { m = ((m % 1440) + 1440) % 1440; return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`; };
+  const mins = (s) => { const m = s.match(/(\d+):(\d\d)/); return Number(m[1]) * 60 + Number(m[2]); };
+
+  const simple = (t) => { const m = t.match(/(\d[\d,]*) ([+−×÷]) (\d[\d,]*)/); return m ? [toN(m[1]), m[2], toN(m[3])] : null; };
+  const bySum = (t) => { const m = simple(t); return m ? small(m[0], m[1], m[2]) : null; };
+  const byTable = (t) => { const m = simple(t); return m ? timesOp(m[0], m[1], m[2]) : null; };
+  const missing = (t) => {
+    let m;
+    if ((m = t.match(/□ \+ ([\d,]+) = ([\d,]+)/)) || (m = t.match(/([\d,]+) \+ □ = ([\d,]+)/))) { const a = toN(m[1]), s = toN(m[2]); return [`The two parts add up to ${c(s)}, and you know one part is ${c(a)}.`, `Take it away from the whole: ${c(s)} − ${c(a)} = ${c(s - a)}.`, `Check: ${c(a)} + ${c(s - a)} = ${c(s)}`, `The box is ${c(s - a)}`]; }
+    if ((m = t.match(/□ − ([\d,]+) = ([\d,]+)/))) { const b = toN(m[1]), r = toN(m[2]); return [`Something had ${c(b)} taken away and ${c(r)} was left.`, `Put it back: ${c(r)} + ${c(b)} = ${c(r + b)}.`, `The box is ${c(r + b)}`]; }
+    if ((m = t.match(/([\d,]+) − □ = ([\d,]+)/))) { const a = toN(m[1]), r = toN(m[2]); return [`Start with ${c(a)}, and ${c(r)} is left. How many went?`, `${c(a)} − ${c(r)} = ${c(a - r)}`, `The box is ${c(a - r)}`]; }
+    return null;
+  };
+  const roundTo = (t) => { const [n, k] = nums(t); if (!k) return null; const lo = Math.floor(n / k) * k, hi = lo + k, mid = lo + k / 2, r = n >= mid ? hi : lo; if (lo === n) return null; return [`${c(n)} is between ${c(lo)} and ${c(hi)}.`, `Half way is ${c(mid)}.`, `${c(n)} is ${n === mid ? 'exactly half way' : n > mid ? 'past half way' : 'less than half way'}, so round ${n >= mid ? 'up' : 'down'} to ${c(r)}`]; };
+  const seq = (t, q) => { const l = (t.split('?')[1] || t).split(','), ns = nums(l.join(',').replace(/,(?=\d{3}\b)/g, '')); const A = Number(q.type === 'choice' ? toN(ansText(q)) : q.answer); if (ns.length < 2) return null; const d = ns.slice(1).map((x, i) => Math.abs(x - ns[i])).filter((x) => x), j = Math.min(...d), up = ns[ns.length - 1] > ns[0], at = l.findIndex((x) => x.includes('□')); if (at < 0) return null; const s = up ? 1 : -1; return at > 0 ? [`The numbers go ${up ? 'up' : 'down'} by ${j} each time.`, `${c(A - s * j)} ${up ? '+' : '−'} ${j} = ${c(A)}`] : [`The numbers go ${up ? 'up' : 'down'} by ${j} each time.`, `Work back from the next number: ${c(A + s * j)} ${up ? '−' : '+'} ${j} = ${c(A)}`]; };
+
+  const W = {
+    'm.pv.count100': seq, 'm.pv.skip': seq, 'm.pv.skip2': seq,
+    'm.pv.round': roundTo, 'm.pv.round5': roundTo,
+    'm.pv.partition': (t, q) => { const e = t.match(/(\d+) = (?:(\d+) \+ □|□ \+ (\d+))/); if (e) { const n = e[1], T = Number(n) - (Number(n) % 10); return [`${n} is ${n[0]} tens and ${n[1]} ones.`, `So ${n} = ${T} + ${n[1]}`, `The missing number is ${e[2] ? n[1] : T}`]; } const m = t.match(/value of the (\d) in (\d+)/); if (!m) return null; const n = m[2], tens = n[0] === m[1] && Number(q.answer != null && q.type === 'number' ? q.answer : toN(ansText(q))) >= 10; return [`${n} is ${n[0]} tens and ${n[1]} ones.`, tens ? `The ${m[1]} is in the tens place, so it is worth ${m[1]}0` : `The ${m[1]} is in the ones place, so it is worth ${m[1]}`]; },
+    'm.pv.negative': (t) => { const m = t.match(/Start at ([-−]?\d+)\. Count (on|back) (\d+)/); if (!m) return null; const a = toN(m[1].replace('-', '−')), k = Number(m[3]), s = m[2] === 'on' ? 1 : -1, l = []; for (let i = 1; i <= k; i++) l.push(c(a + s * i)); return [`Start at ${c(a)} and go ${s > 0 ? 'up' : 'down'} ${k} step${k > 1 ? 's' : ''}:`, l.join(', '), `You land on ${c(a + s * k)}`]; },
+    'm.pv.negctx': (t) => { const x = (t.match(/[-−]?\d+/g) || []).map((s) => toN(s.replace('-', '−'))); if (/rises|falls/.test(t)) { const [a, k] = x, up = /rises/.test(t), r = up ? a + k : a - k; const z = (a < 0 && r > 0) || (a > 0 && r < 0); return [`Start at ${c(a)} and go ${up ? 'up' : 'down'} ${k}.`].concat(z ? [`${Math.abs(a)} step${Math.abs(a) === 1 ? '' : 's'} gets you to 0. That leaves ${k - Math.abs(a)} more.`] : [], [`The temperature is ${c(r)}°C`]); } const [a, b] = x, lo = Math.min(a, b), hi = Math.max(a, b); return lo < 0 && hi > 0 ? [`From ${c(lo)} up to 0 is ${-lo} degrees.`, `From 0 up to ${hi} is ${hi} degrees.`, `${-lo} + ${hi} = ${hi - lo}, so the difference is ${hi - lo}`] : [`Count from ${c(lo)} up to ${c(hi)}.`, `The difference is ${hi - lo}`]; },
+    'm.as.add5': (t) => { const [a, b] = nums(t); return add(a, b); }, 'm.as.take10': (t) => { const [a, b] = nums(t); return sub(a, b); },
+    'm.as.bonds10': missing, 'm.as.bonds20': missing, 'm.as.bonds100': missing, 'm.as.missing': missing, 'm.as.inverse': missing,
+    'm.as.within20': bySum, 'm.as.ones': bySum, 'm.as.tens': bySum, 'm.as.twodigit': bySum, 'm.as.column3': (t) => { const m = simple(t); return m && easyOrCol(...m); }, 'm.as.column4': (t) => { const m = simple(t); return m && easyOrCol(...m); }, 'm.as.big': (t) => { const m = simple(t); return m && easyOrCol(...m); },
+    'm.as.mental3': (t) => { const m = simple(t); if (!m) return null; const [a, op, b] = m, r = op === '+' ? a + b : a - b; if (b < 10) return small(a, op, b); const u = b % 100 === 0 ? 100 : 10; if (b % u) return null; const an = Math.floor(a / u), bn = b / u, w = u === 100 ? 'hundreds' : 'tens'; return [`${c(a)} has ${an} ${w}${a % u ? ` and ${a % u} more` : ''}. ${b} is ${bn} ${w}.`, `${an} ${w} ${op} ${bn} ${w} = ${op === '+' ? an + bn : an - bn} ${w}.`, `${c(a)} ${op} ${b} = ${c(r)}`]; },
+    'm.as.word2': (t, q) => { const [a, b] = nums(t), r = Number(q.answer); const op = r === a + b ? '+' : r === a - b ? '−' : null; return op && [`${op === '+' ? 'The two amounts are put together, so add' : 'We want what is left, or how much less, so take away'}: ${a} ${op} ${b}.`].concat(small(a, op, b)); },
+    'm.ps.word1': (t, q) => { const [a, b] = nums(t), r = Number(q.answer); const op = r === a + b ? '+' : r === a - b ? '−' : null; return op && [`${op === '+' ? 'There are more now, so add' : 'Some have gone, so take away'}: ${a} ${op} ${b}.`].concat(small(a, op, b).slice(-1)); },
+    'm.as.twostep': (t) => { const [a, b, d] = nums(t); if (/cinema/.test(t)) return [`Step 1: how many people? ${b} + ${d} = ${b + d}.`, `Step 2: how many empty? ${a} − ${b + d} = ${a - b - d}`]; if (/points/.test(t)) return [`Step 1: the second score is ${a} + ${b} = ${a + b}.`, `Step 2: add both scores: ${a} + ${a + b} = ${a + a + b}`]; if (/twice/.test(t)) return [`Step 1: twice as many is 2 × ${b} = ${2 * b}.`, `Step 2: sold altogether: ${b} + ${2 * b} = ${3 * b}.`, `Step 3: left: ${a} − ${3 * b} = ${a - 3 * b}`]; if (/gives away/.test(t)) return [`Step 1: after buying: ${a} + ${b} = ${a + b}.`, `Step 2: after giving away: ${a + b} − ${d} = ${a + b - d}`]; return null; },
+    'm.as.multistep': (t) => { const x = nums(t); if (/town/.test(t)) return [`Step 1: people moving in: ${c(x[0])} + ${c(x[1])} = ${c(x[0] + x[1])}.`, `Step 2: people moving out: ${c(x[0] + x[1])} − ${c(x[2])} = ${c(x[0] + x[1] - x[2])}`]; if (/drove/.test(t)) return [`Step 1: this year is ${c(x[0])} − ${c(x[1])} = ${c(x[0] - x[1])} km.`, `Step 2: both years: ${c(x[0])} + ${c(x[0] - x[1])} = ${c(2 * x[0] - x[1])} km`]; if (/charity/.test(t)) { const s = x[1] + x[2] + x[3]; return [`Step 1: raised so far: £${c(x[1])} + £${c(x[2])} + £${c(x[3])} = £${c(s)}.`, `Step 2: still needed: £${c(x[0])} − £${c(s)} = £${c(x[0] - s)}`]; } return null; },
+    'm.md.double': (t) => { const [a] = nums(t); return [`Double ${a} means ${a} + ${a}.`, `${a} + ${a} = ${2 * a}`]; },
+    'm.md.share': (t) => { const [a, b] = nums(t); return [`Give one to each of the ${b} friends, and keep going until all ${a} are gone.`, `${b} friends with ${a / b} each makes ${a}.`, `So each friend gets ${a / b}`]; },
+    'm.md.groups': (t) => { const [a, b] = nums(t); const l = []; for (let i = 1; i <= a; i++) l.push(b * i); return [`Count in ${b}s, once for each of the ${a} row${a > 1 ? 's' : ''}:`, l.join(', '), `That makes ${a * b}`]; },
+    'm.md.dblhalf': (t) => { const [a] = nums(t); return /Double/.test(t) ? [`Double ${a} means ${a} + ${a}.`, `${a} + ${a} = ${2 * a}`] : [`What number added to itself makes ${a}?`, `${a / 2} + ${a / 2} = ${a}, so half of ${a} is ${a / 2}`]; },
+    'm.md.oddeven': (t) => { const [a] = nums(t), d = a % 10; return [`Look at the last digit: ${d}.`, `${d} is ${d % 2 ? 'odd' : 'even'}, so ${a} is ${d % 2 ? 'odd' : 'even'}`]; },
+    'm.md.t2510': byTable, 'm.md.t348': byTable, 'm.md.all': byTable, 'm.md.d2510': byTable, 'm.md.d348': byTable, 'm.md.div12': byTable,
+    'm.md.2x1': (t) => { const [a, b] = nums(t), T = a - (a % 10), o = a % 10; return o ? [`Split ${a} into ${T} and ${o}.`, `${T} × ${b} = ${T * b}`, `${o} × ${b} = ${o * b}`, `${T * b} + ${o * b} = ${a * b}`] : [`${a / 10} × ${b} = ${(a / 10) * b}`, `${a} is ten times ${a / 10}, so ${a} × ${b} = ${a * b}`]; },
+    'm.md.word3': (t, q) => { const [a, b] = nums(t), r = Number(q.answer); return r === a * b ? [`It is ${/comic/.test(t) ? `${b} lots of ${a}p` : `${a} lots of ${b}`}, so multiply.`, `${a} × ${b} = ${a * b}`] : [`The total is being split into equal groups, so divide.`, `${a} ÷ ${b} = ${a / b}`]; },
+    'm.md.x10': shift, 'm.md.x1000': shift,
+    'm.md.3x1': (t) => { const [a, b] = nums(t); return shortMult(a, b); },
+    'm.md.shortdiv': (t) => { const [a, b] = nums(t); return shortDiv(a, b, /remainder/.test(t)); },
+    'm.md.long': (t) => { const [a, b] = nums(t), o = b % 10, T = b - o; return o ? [`Split ${b} into ${T} and ${o}.`, `${a} × ${o} = ${c(a * o)}`, `${a} × ${T} = ${c(a * T)}`, `${c(a * o)} + ${c(a * T)} = ${c(a * b)}`] : [`${a} × ${T / 10} = ${c((a * T) / 10)}`, `Ten times that is ${c(a * b)}`]; },
+    'm.md.longdiv': (t) => { const [a, b] = nums(t); return longDiv(a, b); }, 'm.md.bodmas': bodmas,
+    'm.md.primes': (t) => { let m; if ((m = t.match(/(\d+) squared/))) return [`Squared means times itself.`, `${m[1]} × ${m[1]} = ${m[1] ** 2}`]; if ((m = t.match(/(\d+) cubed/))) return [`Cubed means times itself, then times it again.`, `${m[1]} × ${m[1]} = ${m[1] ** 2}`, `${m[1] ** 2} × ${m[1]} = ${c(m[1] ** 3)}`]; return null; },
+    'm.fr.halfnum': (t) => { const a = nums(t).pop(); return /half/.test(t) ? [`Share ${a} into 2 equal groups.`, `${a / 2} + ${a / 2} = ${a}, so half of ${a} is ${a / 2}`] : [`Half of ${a} is ${a / 2}.`, `Half of ${a / 2} is ${a / 4}, so a quarter of ${a} is ${a / 4}`]; },
+    'm.fr.amounts': (t) => { const m = t.match(/(\d+)\/(\d+) of (\d+)/); if (!m) return null; const [a, b, n] = [1, 2, 3].map((i) => Number(m[i])); const one = n / b; return [`Find one part: ${n} ÷ ${b} = ${one}.`].concat(a > 1 ? [`Find ${a} parts: ${one} × ${a} = ${one * a}`] : [`So ${a}/${b} of ${n} is ${one}`]); },
+    'm.fr.compare': (t, q) => { if (q.type !== 'choice') return null; const o = q.options.map((x) => fr(plain(x.h || x.t))); if (o.length !== 2 || o.some((x) => !x)) return null; const A = fr(ansText(q)), same = o[0][1] === o[1][1]; return [same ? `The bottom numbers match, so the pieces are the same size.` : `The top numbers match, so you have the same number of pieces.`, same ? `More pieces is more, so ${A.join('/')} is bigger` : `Fewer cuts means bigger pieces, so ${A.join('/')} is bigger`]; },
+    'm.fr.addsame': (t) => { const m = t.match(/(\d+)\/(\d+) ([+−]) (\d+)\/(\d+)/); if (!m) return null; const a = Number(m[1]), b = Number(m[4]), r = m[3] === '+' ? a + b : a - b; return [`Both are in ${m[2]} parts, so the bottom number stays ${m[2]}.`, `${a} ${m[3]} ${b} = ${r}`, `The answer is ${r}/${m[2]}`]; },
+    'm.fr.equiv': (t, q) => { const m = t.match(/(\d+)\/(\d+) = (□|\d+)\/(□|\d+)/); if (!m) return null; const A = Number(q.type === 'number' ? q.answer : toN(ansText(q))); if (m[3] === '□') { const k = Number(m[4]) / Number(m[2]); return Number.isInteger(k) ? [`${m[2]} × ${k} = ${m[4]}, so the bottom was multiplied by ${k}.`, `Do the same to the top: ${m[1]} × ${k} = ${A}`] : null; } const k = Number(m[3]) / Number(m[1]); return Number.isInteger(k) ? [`${m[1]} × ${k} = ${m[3]}, so the top was multiplied by ${k}.`, `Do the same to the bottom: ${m[2]} × ${k} = ${A}`] : null; },
+    'm.fr.amounts4': (t) => W['m.fr.amounts'](t),
+    'm.fr.mixed': (t) => { let m = t.match(/Write (\d+)\/(\d+) as/); if (m) { const a = Number(m[1]), b = Number(m[2]), w = Math.floor(a / b); return [`How many ${b}s in ${a}? ${w}, because ${w} × ${b} = ${w * b}.`, `That leaves ${a - w * b} over.`, `So ${a}/${b} = ${w}${a - w * b ? ` ${a - w * b}/${b}` : ''}`]; } m = t.match(/(\d+) (\d+)\/(\d+) = □\/(\d+)/); if (m) { const [w, n, d] = m.slice(1).map(Number); return [`Each whole is ${d}/${d}, so ${w} whole${w > 1 ? 's' : ''} is ${w} × ${d} = ${w * d} parts.`, `Add the ${n} extra: ${w * d} + ${n} = ${w * d + n}`]; } return null; },
+    'm.fr.percent': (t, q) => { const m = t.match(/What is (\d+)% of (\d+)/); if (!m) return null; const k = Number(m[1]), n = Number(m[2]), ten = n / 10; const R = Number(q.type === 'number' ? q.answer : toN(ansText(q))); if (k === 50) return [`50% is a half.`, `Half of ${n} is ${c(R)}`]; if (k === 25) return [`25% is a quarter: halve, then halve again.`, `Half of ${n} is ${c(n / 2)}. Half of that is ${c(R)}`]; if (k === 75) return [`25% is a quarter: ${n} ÷ 4 = ${c(n / 4)}.`, `75% is three of those: ${c(n / 4)} × 3 = ${c(R)}`]; if (k === 10) return [`10% is a tenth.`, `${n} ÷ 10 = ${c(R)}`]; if (k === 5) return [`10% of ${n} is ${c(ten)}.`, `5% is half of that: ${c(R)}`]; if (k === 20) return [`10% of ${n} is ${c(ten)}.`, `20% is double that: ${c(R)}`]; if (k === 1) return [`1% is a hundredth.`, `${n} ÷ 100 = ${c(R)}`]; if (k % 10 === 0) return [`10% of ${n} is ${c(ten)}.`, `${k}% is ${k / 10} lots of that: ${c(ten)} × ${k / 10} = ${c(R)}`]; if (k % 5 === 0) return [`10% of ${n} is ${c(ten)} and 5% is ${c(ten / 2)}.`, `${k}% is ${Math.floor(k / 10)} lot${k >= 20 ? 's' : ''} of ${c(ten)}, plus ${c(ten / 2)}: ${c(R)}`]; return null; },
+    'm.fr.addrelated': (t, q) => { const m = t.match(/(\d+)\/(\d+) ([+−]) (\d+)\/(\d+)/); if (!m) return null; const [a, b, x, y] = [m[1], m[2], m[4], m[5]].map(Number), d = (b * y) / TT.gcd(b, y), A = (a * d) / b, X = (x * d) / y, r = m[3] === '+' ? A + X : A - X, out = []; if (b !== d) out.push(`Change ${a}/${b} into ${d} parts: ${a}/${b} = ${A}/${d}.`); if (y !== d) out.push(`Change ${x}/${y} into ${d} parts: ${x}/${y} = ${X}/${d}.`); out.push(`${A}/${d} ${m[3]} ${X}/${d} = ${r}/${d}`); const T = ansText(q); if (T !== `${r}/${d}`) out.push(`That is the same as ${T}`); return out; },
+    'm.fr.ops6': (t, q) => { const T = ansText(q); let m = t.match(/(\d+)\/(\d+) × (\d+)\/(\d+)/); if (m) { const [a, b, x, y] = m.slice(1).map(Number), r = `${a * x}/${b * y}`; return [`Tops: ${a} × ${x} = ${a * x}. Bottoms: ${b} × ${y} = ${b * y}.`, `That makes ${r}`].concat(T !== r ? [`Simplify it: ${T}`] : []); } m = t.match(/(\d+)\/(\d+) × (\d+)/); if (m) { const [a, b, x] = m.slice(1).map(Number), r = `${a * x}/${b}`; return [`Multiply only the top: ${a} × ${x} = ${a * x}.`, `That makes ${r}`].concat(T !== r ? [`Simplify it: ${T}`] : []); } return W['m.fr.addrelated'](t, q); },
+    'm.fr.fdp': (t, q) => { if (/% of/.test(t)) return W['m.fr.percent'](t, q); const f = fr(t), T = ansText(q); if (f && /%/.test(T) && 100 % f[1] === 0) return [`Make the bottom number 100: multiply top and bottom by ${100 / f[1]}.`, `${f[0]}/${f[1]} = ${(f[0] * 100) / f[1]}/100`, `Out of 100 means percent, so it is ${T}`]; return null; },
+    'm.fr.decimals': (t, q) => { if (!/bigger/.test(t) || q.type !== 'choice') return null; const o = q.options.map((x) => String(x.t)); if (o.length !== 2) return null; const L = Math.max(...o.map((x) => (x.split('.')[1] || '').length)), pad = o.map((x) => { const [w, d] = x.split('.'); return w + '.' + (d || '').padEnd(L, '0'); }); return [`Give them the same number of digits: ${pad.join(' and ')}.`, `Compare them one place at a time, from the left.`, `${ansText(q)} is bigger`]; },
+    'm.mo.total20': (t, q) => coins(q), 'm.mo.total': (t, q) => coins(q),
+    'm.mo.change': (t, q) => { const m = t.match(/You have (£?[\d.]+p?)\. .* for (£?[\d.]+p?)\./); if (!m) return null; const v = (s) => (s[0] === '£' ? Math.round(parseFloat(s.slice(1)) * 100) : parseInt(s, 10)), a = v(m[2]), b = v(m[1]); return ['Count up from the price to the money you have.'].concat(wayUp(a, b), [`The change is ${b - a}p`]); },
+    'm.mo.pounds': (t) => { const x = (t.match(/£(\d+(?:\.\d\d)?)/g) || []).map((s) => Math.round(parseFloat(s.slice(1)) * 100)); if (/note/.test(t)) { const [b, a] = x; return ['Count up from the price to the note.'].concat(wayUp(a, b), [`The change is ${TT.pounds(b - a)}`]); } const m = t.match(/£([\d.]+) ([+−]) £([\d.]+)/); if (!m) return null; const [a, b] = x, r = m[2] === '+' ? a + b : a - b; if (m[2] === '−') return null; const pa = a % 100, pb = b % 100; return [`Pence: ${pa} + ${pb} = ${pa + pb}p${pa + pb >= 100 ? `, which is ${TT.pounds(pa + pb)}` : ''}.`, `Pounds: £${(a - pa) / 100} + £${(b - pb) / 100} = £${(a - pa + b - pb) / 100}.`, `Altogether: ${TT.pounds(r)}`]; },
+    'm.ti.duration': (t) => { const T = t.match(/\d+:\d\d/g) || []; if (T.length === 2) { const a = mins(T[0]); let b = mins(T[1]); if (b < a) b += 720; const h = Math.ceil(a / 60) * 60; if (h >= b) return [`Both times are in the same hour.`, `Count on from ${T[0]} to ${T[1]}: ${b - a} minutes`]; const o = h - a, r = b - h; return (o ? [`From ${T[0]} to ${clock(h)} is ${o} minutes.`] : []).concat([`From ${clock(h)} to ${T[1]} is ${r} minutes.`], o ? [`${o} + ${r} = ${b - a} minutes`] : [`So it lasts ${b - a} minutes`]); } const m = t.match(/lasts (\d+) minutes/); if (T.length === 1 && m) { const a = mins(T[0]), L = Number(m[1]), h = Math.floor(L / 60) * 60, end = ((a + L - 60) % 720) + 60, fmt = (x) => clock(((x - 60) % 720) + 60); return h ? [`${L} minutes is ${h / 60} hour${h > 60 ? 's' : ''}${L % 60 ? ` and ${L % 60} minutes` : ''}.`, `${h / 60} hour${h > 60 ? 's' : ''} after ${T[0]} is ${fmt(a + h)}.`].concat(L % 60 ? [`${L % 60} minutes more is ${clock(end)}`] : [`It finishes at ${clock(end)}`]) : [`Count on ${L} minutes from ${T[0]}.`, `It finishes at ${clock(end)}`]; } return null; },
+    'm.ti.24h': (t, q) => { const m = t.match(/(\d+):(\d\d)( am| pm)?/); if (!m) return null; const h = Number(m[1]), T = ansText(q); if (m[3]) return m[3] === ' pm' ? (h === 12 ? ['12 pm is midday, so the hour stays 12.', `It is ${T}`] : [`pm means after midday, so add 12 to the hour: ${h} + 12 = ${h + 12}.`, `It is ${T}`]) : h === 12 ? ['12 am is midnight, which is written 00.', `It is ${T}`] : ['am means morning, so the hour stays the same. Use two digits.', `It is ${T}`]; return h > 12 ? [`The hour is more than 12, so take away 12: ${h} − 12 = ${h - 12}. It is pm.`, `It is ${T}`] : h === 0 ? ['00 means midnight, so it is 12 something am.', `It is ${T}`] : h === 12 ? ['12 is midday, so it is pm.', `It is ${T}`] : ['Before midday, so it is am and the hour stays the same.', `It is ${T}`]; },
+    'm.ti.convert': (t) => { const U = { 'seconds minute': 60, 'minutes hour': 60, 'hours day': 24, 'days week': 7, 'months year': 12 }; const m = t.match(/How many (\w+) are in (\d+) (\w+?)s?\?/); if (!m) return null; const k = U[m[1] + ' ' + m[3]]; return k ? [`There are ${k} ${m[1]} in one ${m[3]}.`, `${m[2]} × ${k} = ${c(Number(m[2]) * k)}`] : null; },
+    'm.me.convert3': (t) => { const U = { 'millimetres centimetre': 10, 'millilitres litre': 1000, 'grams kilogram': 1000, 'centimetres metre': 100, 'metres kilometre': 1000 }; const m = t.match(/How many (\w+) are in (\d+) (\w+?)s?\?/); if (!m) return null; const k = U[m[1] + ' ' + m[3]]; return k ? [`There are ${c(k)} ${m[1]} in one ${m[3]}.`, `${m[2]} × ${c(k)} = ${c(Number(m[2]) * k)}`] : null; },
+    'm.me.convert4': (t) => { const U = { 'l ml': 1000, 'm cm': 100, 'km m': 1000, 'kg g': 1000, 'cm mm': 10 }; const m = t.match(/([\d.]+) (\w+) = □ (\w+)/); if (!m) return null; const k = U[m[2] + ' ' + m[3]]; return k ? [`1 ${m[2]} is ${c(k)} ${m[3]}, so multiply by ${c(k)}.`, `${m[1]} × ${c(k)} = ${c(TT.round(Number(m[1]) * k, 3))}`] : null; },
+    'm.me.area5': (t) => { const x = nums(t.replace(/cm²/g, 'cm')); if (/other side/.test(t)) return [`Area = length × width, so divide the area by the side you know.`, `${x[0]} ÷ ${x[1]} = ${x[0] / x[1]}`]; return /area/.test(t) ? [`Area = length × width.`, `${x[0]} × ${x[1]} = ${x[0] * x[1]}`] : null; },
+    'm.me.volume': (t) => { const x = nums(t); return /cuboid/.test(t) ? [`Volume = length × width × height.`, `${x[0]} × ${x[1]} = ${x[0] * x[1]}`, `${x[0] * x[1]} × ${x[2]} = ${c(x[0] * x[1] * x[2])}`] : [`Area of a triangle = base × height ÷ 2.`, `${x[0]} × ${x[1]} = ${x[0] * x[1]}`, `${x[0] * x[1]} ÷ 2 = ${(x[0] * x[1]) / 2}`]; },
+    'm.sh.degrees': (t) => { const x = nums(t); return /straight/.test(t) ? [`Angles on a straight line add up to 180°.`, `180 − ${x[0]} = ${180 - x[0]}`] : [`Angles round a point add up to 360°.`, `Add the ones you know: ${x[0]} + ${x[1]} = ${x[0] + x[1]}.`, `360 − ${x[0] + x[1]} = ${360 - x[0] - x[1]}`]; },
+    'm.sh.triangle6': (t) => { const x = nums(t); return [`Angles in a triangle add up to 180°.`, `Add the ones you know: ${x[0]} + ${x[1]} = ${x[0] + x[1]}.`, `180 − ${x[0] + x[1]} = ${180 - x[0] - x[1]}`]; },
+    'm.st.mean': (t) => { const x = nums(t.split(':')[1] || ''), s = x.reduce((a, b) => a + b, 0); return [`Add them all: ${x.join(' + ')} = ${s}.`, `There are ${x.length} numbers.`, `${s} ÷ ${x.length} = ${c(s / x.length)}`]; },
+    'm.ps.puzzles': (t, q) => { const x = nums(t); if (/difference/.test(t)) return [`If the numbers were equal, each would be half of ${x[0]}.`, `The bigger one has half the difference extra: (${x[0]} + ${x[1]}) ÷ 2.`, `${x[0] + x[1]} ÷ 2 = ${(x[0] + x[1]) / 2}`]; if (/multiply it by/.test(t) && x.length === 3) return [`Work backwards from ${x[2]}.`, `Undo "add ${x[1]}": ${x[2]} − ${x[1]} = ${x[2] - x[1]}.`, `Undo "multiply by ${x[0]}": ${x[2] - x[1]} ÷ ${x[0]} = ${(x[2] - x[1]) / x[0]}`]; if (/and add/.test(t) && x.length === 2) return [`Work backwards from ${x[1]}.`, `Undo "add ${x[0]}": ${x[1]} − ${x[0]} = ${x[1] - x[0]}`]; return null; },
+    'm.ps.logic': (t, q) => { const x = nums(t); if (/legs/.test(t)) { const [n, L] = x, cows = (L - 2 * n) / 2; return [`If all ${n} were hens, there would be ${2 * n} legs.`, `There are ${L}, which is ${L - 2 * n} extra. Each cow adds 2 extra legs.`, `${L - 2 * n} ÷ 2 = ${cows} cows`]; } if (/Together they cost/.test(t)) return [`Take off the extra ${x[0]}p: ${x[1]} − ${x[0]} = ${x[1] - x[0]}.`, `Now they cost the same, so halve it: ${x[1] - x[0]} ÷ 2 = ${(x[1] - x[0]) / 2}`]; if (/boxes of/.test(t)) return [`${x[1]} ÷ ${x[0]} = ${Math.floor(x[1] / x[0])}${x[1] % x[0] ? ` with ${x[1] % x[0]} left over` : ''}.`, `So ${Math.floor(x[1] / x[0])} full boxes`]; return null; },
+    'm.ps.algebra': (t) => { let m = t.match(/□ × (\d+) \+ (\d+) = (\d+)/); if (m) { const [a, b, r] = m.slice(1).map(Number); return [`Undo "+ ${b}": ${r} − ${b} = ${r - b}.`, `Undo "× ${a}": ${r - b} ÷ ${a} = ${(r - b) / a}`]; } m = t.match(/n = (\d+), what is (\d+)n ([+−]) (\d+)/); if (m) { const n = Number(m[1]), k = Number(m[2]), b = Number(m[4]); return [`${k}n means ${k} × ${n} = ${k * n}.`, `${k * n} ${m[3]} ${b} = ${m[3] === '+' ? k * n + b : k * n - b}`]; } return null; },
+    'm.ps.ratio': (t) => { const x = nums(t); if (/recipe/.test(t)) { const k = x[2] / x[0]; return [`${x[2]} people is ${k} times as many as ${x[0]}.`, `${x[1]} g × ${k} = ${c(x[1] * k)} g`]; } if (/For every/.test(t)) { const k = x[2] / x[0]; return [`${x[2]} ÷ ${x[0]} = ${k}, so there are ${k} groups.`, `${k} × ${x[1]} = ${k * x[1]}`]; } return null; },
+  };
+  // read the coins from the picture, biggest first, with a running total
+  function coins(q) {
+    const l = [...String(q.vis || '').matchAll(/<text[^>]*>(£?\d+p?)<\/text>/g)].map((m) => (m[1][0] === '£' ? Number(m[1].slice(1)) * 100 : parseInt(m[1], 10))).sort((a, b) => b - a);
+    if (l.length < 2) return null;
+    let s = 0; const run = l.map((v) => (s += v));
+    const pp = (v) => v + 'p';
+    return [`Start with the biggest: ${l.map(p).join(', ')}.`, `Count up: ${run.map(pp).join(', ')}.`, `That makes ${s}p`];
+  }
+
+  TT.WORK = W;
+  TT.working = function (id, q) {
+    const f = W[id]; if (!f || !q || Array.isArray(q)) return null;
+    try { const t = q.big && /[□=+×÷]/.test(String(q.big)) ? plain(q.big) : plain(q.ph || q.prompt); const s = f(t, q); return s && s.length && !/undefined|NaN|Infinity/.test(s.join()) ? s.slice(0, 7) : null; } catch (e) { return null; }
+  };
+})();
+
 /* ---- tests.js ---- */
 /* tests.js — practice papers: 8+, 11+ (paper style and on-screen adaptive), times tables check, phonics check, writing */
 (function () {
@@ -4619,11 +5185,11 @@ draft|I wrote a first draft of my story.
     if (!s.items.length) { toast('Nothing to practise here yet!'); return; }
     const y = TT.childYear(c);
     UI.ses = { id: TT.uid(), kind: 'practice', starsBefore: E.stars(pr), subj: subj || 'mixed', items: s.items, i: 0, start: now(), stars: 0, correct: 0, answered: 0, levelUps: [], jumps: [], log: [], tries: 0, st: {}, r, ctx: Object.assign({ year: y, child: c }, ctx), allow: (c.settings.autoRead ? 3 : 0) + (y <= 1 ? 2 : 0), placing: s.items.some((x) => x.mode === 'place'), checking: s.items.some((x) => x.mode === 'check') };
-    go('play');
+    if (!maybeLesson()) go('play');
   }
   const qTag = (it) => {
     const sk = TT.skillById[it.skillId], s = sk.subj;
-    const lab = it.mode === 'place' ? 'Finding your level' : it.mode === 'check' ? 'Check-in: a harder one' : it.mode === 'review' ? 'Remember this?' : it.mode === 'stretch' ? 'Challenge!' : it.mode === 'scaffold' ? 'Warm-up' : TT.subjectById[s].short;
+    const lab = it.mode === 'place' ? 'Finding your level' : it.mode === 'check' ? 'Check-in: a harder one' : it.mode === 'review' ? 'Remember this?' : it.mode === 'stretch' ? 'Challenge!' : it.mode === 'scaffold' ? 'Warm-up' : it.mode === 'again' ? 'Another go' : it.mode === 'focus' ? 'From your test' : TT.subjectById[s].short;
     return `<span class="qtag" style="background:${COL[s]}">${lab}</span>`;
   };
   function qBody(q, withPassage) {
@@ -4648,7 +5214,7 @@ draft|I wrote a first draft of my story.
       const v = S.v || '';
       const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', q.decimal ? '.' : q.neg ? '−' : '', '0', '⌫'];
       return `<div class="answerbox">${q.prefix ? `<span>${esc(q.prefix)}</span>` : ''}<span id="nv">${v ? esc(v) : '<span class="ph">?</span>'}</span>${q.unit ? `<span class="muted" style="font-size:26px">${esc(q.unit)}</span>` : ''}</div>
-        <div class="keypad">${keys.map((k) => (k ? `<button class="k" data-a="nkey" data-v="${k}" ${S.lock ? 'disabled' : ''}>${k}</button>` : '<span></span>')).join('')}<button class="k go" data-a="ncheck" ${S.lock ? 'disabled' : ''}>${UI.ses && UI.ses.kind === 'test' ? 'Save answer' : 'Check ✓'}</button></div>`;
+        ${S.lock ? '' : `<div class="keypad">${keys.map((k) => (k ? `<button class="k" data-a="nkey" data-v="${k}" ${S.lock ? 'disabled' : ''}>${k}</button>` : '<span></span>')).join('')}<button class="k go" data-a="ncheck" ${S.lock ? 'disabled' : ''}>${UI.ses && UI.ses.kind === 'test' ? 'Save answer' : 'Check ✓'}</button></div>`}`;
     }
     if (q.type === 'text') return `<input class="textin" id="ti" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" value="${esc(S.v || '')}" ${S.lock ? 'disabled' : ''} aria-label="Your answer"><div class="actions"><button class="btn primary" data-a="tcheck" ${S.lock ? 'disabled' : ''}>${UI.ses && (UI.ses.kind === 'test' || UI.ses.mock) ? 'Save answer' : 'Check ✓'}</button></div>`;
     if (q.type === 'tiles') {
@@ -4667,12 +5233,52 @@ draft|I wrote a first draft of my story.
     return '';
   }
 
+  /* ---------------- teaching ---------------- */
+  const stepList = (l, cls) => `<ol class="steps ${cls || ''}">${l.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>`;
+  const skillName = (id) => TT.skillById[id].title.replace(/ \(set (\d+)\).*$/, ' (set $1)');
+  // a worked example to go with the lesson: a question of the same kind, with its working and answer
+  function lessonExample(id, r, ctx) {
+    const sk = TT.skillById[id];
+    if (sk.subj === 'phonics' || /^(s\.y\d+\.(cew|list|days)|r\.p\.)/.test(id)) return null;
+    for (let i = 0; i < 8; i++) { const q = E.gen(sk, r, Object.assign({}, ctx, { noAudio: true, typing: false })); if (q && !Array.isArray(q) && ['choice', 'number', 'order', 'text'].includes(q.type)) return q; }
+    return null;
+  }
+  // how this question is worked out: step-by-step working if there is some, else its explanation
+  const workFor = (id, q) => TT.working(id, q) || (q.explain && !/^(The answer is|Answer:|It is spelt)/.test(q.explain) ? [q.explain] : null);
+  const ansHtml = (q) => { if (q.type !== 'choice') return esc(TT.answerText(q)); const o = q.options.find((x) => x.k === q.answer) || {}; return o.h || esc(o.t); };
+  VIEWS.lesson = () => {
+    const s = UI.ses, L = s.lesson, sk = TT.skillById[L.id], ex = L.ex, how = TT.LESSONS[L.id];
+    const w = ex && workFor(L.id, ex);
+    return `<header class="top"><div class="in qtop"><button class="iconbtn" data-a="quit" aria-label="Stop">✕</button><div class="prog"><i style="width:${pct(s.i, s.items.length)}%"></i></div><span class="chip">⭐ ${s.stars}</span></div></header>
+      <div class="wrap"><div class="qcard lesson"><span class="qtag" style="background:${COL[sk.subj]}">${L.again ? 'How to do it' : 'Something new'}</span>
+      <div class="qprompt">${tts.ok ? '<button class="say" data-a="lessonsay" aria-label="Read it to me">🔊</button>' : ''}<div><b>${esc(skillName(L.id))}</b></div></div>
+      ${stepList(how)}
+      ${ex ? `<div class="example"><h3>Watch one</h3>${qBody(ex).replace(/<button class="say"[^>]*>.*?<\/button>/, '')}${L.show ? `${w ? stepList(w, 'work') : ''}<p class="exans">Answer: <b>${ansHtml(ex)}</b></p>` : `<button class="btn blue" data-a="lessonshow">Show me how it's done</button>`}</div>` : ''}
+      <div class="actions"><button class="btn primary big" data-a="lessongo">My turn!</button></div></div></div>`;
+  };
+  AFTER.lesson = () => { const s = UI.ses, L = s.lesson; if (!L.spoken) { L.spoken = true; if (tts.ok && kid().settings.autoRead) A.lessonsay(); } };
+  A.lessonsay = () => { const L = UI.ses.lesson; tts.speakParts([skillName(L.id)].concat(TT.LESSONS[L.id]), 500); };
+  A.lessonshow = () => {
+    const s = UI.ses, L = s.lesson; L.show = true; render();
+    if (tts.ok && kid().settings.autoRead) { const w = workFor(L.id, L.ex); tts.speakParts((w || []).concat('The answer is ' + (plain(ansHtml(L.ex)) || 'this one')), 500); }
+  };
+  A.lessongo = () => { const s = UI.ses, id = s.lesson.id; tts.stop(); E.lessonSeen(prog(), id, now()); St.saveProg(kid().id); s.lesson = null; s.st.shownAt = 0; go('play'); };
+  // before showing question i: is it the first time they have met this skill?
+  function maybeLesson() {
+    const s = UI.ses, it = s.items[s.i];
+    if (s.kind !== 'practice' || !E.needsLesson(prog(), it) || kid().settings.lessons === false) return false;
+    s.lesson = { id: it.skillId, ex: lessonExample(it.skillId, s.r, s.ctx) }; go('lesson'); return true;
+  }
+  // "Show me how" during a question: the steps appear, and the answer then counts as helped rather than right first time
+  A.how = () => { const s = UI.ses, st = s.st; st.how = !st.how; if (st.how) { st.helped = true; if (tts.ok && kid().settings.autoRead) tts.speakParts(TT.LESSONS[s.items[s.i].skillId], 400); } render(); };
+
   VIEWS.play = () => {
     const s = UI.ses, it = s.items[s.i], q = it.q;
     const st = s.st || (s.st = {});
+    const canHelp = !['place', 'check'].includes(it.mode) && TT.LESSONS[it.skillId] && !st.lock;
     const fb = st.fb ? `<div class="fb ${st.fb.k}">${st.fb.h}</div>` : '';
     return `<header class="top"><div class="in qtop"><button class="iconbtn" data-a="quit" aria-label="Stop">✕</button><div class="prog"><i style="width:${pct(s.i, s.items.length)}%"></i></div><span class="chip">⭐ ${s.stars}</span></div></header>
-      <div class="wrap"><div class="qcard">${qTag(it)}${s.placing && s.i === 0 ? '<div class="banner blue">Let\'s find your level! Some questions might be easy and some tricky. Just do your best.</div>' : s.checking && s.i === 0 ? '<div class="banner blue">Check-in time! A few harder questions to see if you\'re ready to jump ahead. Just do your best.</div>' : ''}${qBody(q, true)}<div id="aa">${answerArea(q, st)}</div>${fb}
+      <div class="wrap"><div class="qcard">${qTag(it)}${s.placing && s.i === 0 ? '<div class="banner blue">Let\'s find your level! Some questions might be easy and some tricky. Just do your best.</div>' : s.checking && s.i === 0 ? '<div class="banner blue">Check-in time! A few harder questions to see if you\'re ready to jump ahead. Just do your best.</div>' : ''}${qBody(q, true)}<div id="aa">${answerArea(q, st)}</div>${canHelp && !st.how ? '<p class="center"><button class="link" data-a="how">💡 Show me how</button></p>' : ''}${canHelp && st.how ? `<div class="howbox"><h3>How to do it</h3>${stepList(TT.LESSONS[it.skillId])}</div>` : ''}${fb}
       ${st.next ? `<div class="actions"><button class="btn primary big" data-a="next">Next →</button></div>` : ''}</div></div>`;
   };
   AFTER.play = () => {
@@ -4709,11 +5315,11 @@ draft|I wrote a first draft of my story.
     if (st.lock) return;
     const ok = TT.check(q, resp);
     if (ok) {
-      const score = s.tries === 0 ? 1 : 0.5;
-      record(it, score, s.tries === 0 ? now() - (st.shownAt || now()) : 0);
+      const first = s.tries === 0 && !st.helped, score = first ? 1 : 0.5;
+      record(it, score, first ? now() - (st.shownAt || now()) : 0);
       st.lock = true; if (q.type === 'choice') { st.sel = resp; st.reveal = true; }
-      if (s.tries === 0) { s.stars++; s.correct++; starPop(); }
-      st.fb = { k: 'good', h: `<b class="fbh">${PRAISE[Math.floor(Math.random() * PRAISE.length)]}</b>${s.tries ? 'You worked it out.' : ''}` };
+      if (first) { s.stars++; s.correct++; starPop(); }
+      st.fb = { k: 'good', h: `<b class="fbh">${PRAISE[Math.floor(Math.random() * PRAISE.length)]}</b>${first ? '' : 'You worked it out.'}` };
       render();
       if (c.settings.autoRead && tts.ok) tts.speak(plain(st.fb.h));
       clearTimeout(s.adv); s.adv = setTimeout(() => { if (UI.view === 'play' && UI.ses === s) A.next(); }, q.type === 'choice' ? 1100 : 1300);
@@ -4732,11 +5338,21 @@ draft|I wrote a first draft of my story.
     }
     record(it, 0);
     st.lock = true; st.reveal = true; if (q.type === 'choice') st.wrong = (st.wrong || []).concat(resp);
-    const ans = q.type === 'choice' ? plain((q.options.find((o) => o.k === q.answer) || {}).h) || TT.answerText(q) : TT.answerText(q);
-    st.fb = { k: 'bad', h: it.mode === 'place' || it.mode === 'check' ? `<b class="fbh">That's OK!</b>The answer was ${q.type === 'choice' && q.options.find((o) => o.k === q.answer).h ? 'the one shown in green' : '<b>' + esc(ans) + '</b>'}.` : `<b class="fbh">The answer is ${q.type === 'choice' && (q.options.find((o) => o.k === q.answer) || {}).h ? 'the one in green' : esc(ans)}.</b>${esc(q.explain || '')}` };
+    const quiet = it.mode === 'place' || it.mode === 'check', opt = q.type === 'choice' && (q.options.find((o) => o.k === q.answer) || {});
+    const ans = opt ? plain(opt.h) || TT.answerText(q) : TT.answerText(q), pic = opt && opt.h;
+    if (quiet) st.fb = { k: 'bad', h: `<b class="fbh">That's OK!</b>The answer was ${pic ? 'the one shown in green' : '<b>' + esc(ans) + '</b>'}.` };
+    else {
+      const sk = TT.skillById[it.skillId], work = TT.working(it.skillId, q), how = TT.LESSONS[it.skillId];
+      const given = q.type === 'choice' ? (q.options.find((o) => o.k === resp) || {}).t || '' : typeof resp === 'string' ? resp : '';
+      const spelt = /\.(cew|list|days)/.test(it.skillId) && !/ /.test(ans) && given && TT.normText(given) !== TT.normText(ans) ? W.diff(given, ans) : null;
+      const body = work ? stepList(work, 'work') : `${q.explain && !/^(The answer is|It is spelt)/.test(q.explain) ? `<p>${esc(q.explain)}</p>` : ''}${q.look ? `<p class="look">Look back here: <q>${esc(q.look)}</q></p>` : ''}${how && !q.look ? `<p class="howt">Remember:</p>${stepList(how)}` : ''}`;
+      const again = E.another(s, prog(), s.r, s.ctx);
+      st.fb = { k: 'bad', h: `<b class="fbh">The answer is ${pic ? 'the one in green' : spelt ? `<span class="wkans">${spelt.map((x) => (x.ok ? esc(x.ch) : `<mark>${esc(x.ch)}</mark>`)).join('')}</span>` : esc(ans)}.</b>${body}${again ? '<p class="muted">You\'ll get another one like this in a moment.</p>' : ''}`,
+        say: `The answer is ${pic ? 'the one in green' : ans}. ` + (work || [q.explain && !/^(The answer is|Answer:|It is spelt)/.test(q.explain) ? q.explain : ''].concat(q.look ? ['Look back here: ' + q.look] : how || [])).filter(Boolean).join(' ') };
+    }
     st.next = true;
     render();
-    if (tts.ok && c.settings.autoRead) tts.speak(plain(st.fb.h));
+    if (tts.ok && c.settings.autoRead) tts.speak(st.fb.say || plain(st.fb.h));
   }
   function record(it, score, ms) {
     const s = UI.ses, c = kid(), pr = prog();
@@ -4748,7 +5364,7 @@ draft|I wrote a first draft of my story.
     const ad = E.adapt(s, pr, s.r, s.ctx);
     if (ad === 'up') setTimeout(() => toast("You're flying! Let's try something harder."), ev.mastered ? 2900 : 400);
     // a right first answer adds its star just after this, so count it here
-    logSession(s, pr, score === 1 && s.tries === 0 ? 1 : 0);
+    logSession(s, pr, score === 1 ? 1 : 0);
     St.saveProg(c.id);
   }
   const bonusOf = (s) => s.levelUps.length * 3 + s.jumps.length * 5;
@@ -4760,9 +5376,9 @@ draft|I wrote a first draft of my story.
     const s = UI.ses; clearTimeout(s.adv);
     if (s.kind === 'weekly') return wkNext();
     if (s.i + 1 >= s.items.length) return finishSession();
-    s.i++; s.tries = 0; s.st = {}; render(); window.scrollTo(0, 0);
+    s.i++; s.tries = 0; s.st = {}; if (!maybeLesson()) render(); window.scrollTo(0, 0);
   };
-  A.quit = () => { const s = UI.ses; clearTimeout(s && s.adv); if (s && s.kind === 'weekly') { if (s.mock) return confirmBox('Stop the practice test? Your score will not be saved.', () => go('wk'), () => {}); return s.answered ? wkFinish() : go('wk'); } if (s && s.kind === 'test') return confirmBox('Stop this test? It will not be saved.', () => { clearInterval(s.timer); go('tests'); }, () => {}); if (s && s.answered) finishSession(); else go('home'); };
+  A.quit = () => { const s = UI.ses; clearTimeout(s && s.adv); tts.stop(); if (s && s.kind === 'weekly') { if (s.mock) return confirmBox('Stop the practice test? Your score will not be saved.', () => go('wk'), () => {}); return s.answered ? wkFinish() : go('wk'); } if (s && s.kind === 'test') return confirmBox('Stop this test? It will not be saved.', () => { clearInterval(s.timer); go('tests'); }, () => {}); if (s && s.answered) finishSession(); else go('home'); };
   function finishSession() {
     const s = UI.ses, c = kid(), pr = prog(), t = now();
     const bonus = bonusOf(s), before = s.starsBefore;
@@ -5005,7 +5621,7 @@ draft|I wrote a first draft of my story.
       const given = s.ans[j] == null || s.ans[j] === '' ? '—' : it.q.type === 'choice' ? plain((it.q.options.find((o) => o.k === s.ans[j]) || {}).h) || (it.q.options.find((o) => o.k === s.ans[j]) || {}).t : Array.isArray(s.ans[j]) ? s.ans[j].join(', ') : s.ans[j];
       const right = it.q.type === 'choice' ? plain((it.q.options.find((o) => o.k === it.q.answer) || {}).h) || TT.answerText(it.q) : TT.answerText(it.q);
       const pp = plain(it.q.ph) || it.q.prompt || '', bb = String(it.q.big || it.q.sub || '');
-      return { p: pp, big: bb && !pp.includes(bb) ? bb : '', ok, given, right, pic: it.q.type === 'choice' && !!(it.q.options[0] || {}).h };
+      return { p: pp, big: bb && !pp.includes(bb) ? bb : '', ok, given, right, pic: it.q.type === 'choice' && !!(it.q.options[0] || {}).h, work: ok || t.style === 'parent' ? null : TT.working(it.skillId, it.q) || (it.q.look ? ['Look back here: ' + it.q.look] : workFor(it.skillId, it.q)) };
     });
     const max = t.style === 'adaptive' ? s.items.length : s.items.length;
     const res = { id: s.id, test: t.id, t: s.start, u: now(), secs: Math.round((now() - s.start) / 1000), score, max, by, st: Math.ceil(score / 2), lvl: s.levels.length ? Math.round((10 * s.levels.reduce((a, b) => a + b, 0)) / s.levels.length) / 10 : undefined };
@@ -5018,7 +5634,7 @@ draft|I wrote a first draft of my story.
     const { res, review, def } = UI.result;
     return `${top('', 'Test finished')}<div class="wrap"><div class="done">${TT.S.pip('happy')}<h1>${res.score} out of ${res.max}</h1><p class="muted">${pct(res.score, res.max)}% · ${minutes(res.secs * 1000)} minute${minutes(res.secs * 1000) === 1 ? '' : 's'}${res.lvl ? ` · average level reached: Year ${res.lvl}` : ''}</p></div>
       <div class="panel"><h3>By section</h3><ul class="list">${Object.entries(res.by).map(([k, v]) => `<li><b>${esc(k)}</b>: ${v[0]} / ${v[1]}</li>`).join('')}</ul></div>
-      <div class="panel"><h3>Check your answers</h3><ul class="review">${review.map((x, j) => `<li><span class="${x.ok ? 'ok' : 'no'}">${x.ok ? '✓' : '✗'}</span> <b>${j + 1}.</b> ${esc(x.p)} ${x.big ? `<i>${esc(x.big)}</i>` : ''}<br><span class="muted">${def.style === 'parent' ? (x.ok ? 'Read correctly' : 'Not yet') : x.pic ? (x.ok ? 'Correct' : 'Picture answer: try this type again in practice') : `Your answer: ${esc(x.given)}${x.ok ? '' : ` · Correct answer: <b>${esc(x.right)}</b>`}`}</span></li>`).join('')}</ul></div>
+      <div class="panel"><h3>Check your answers</h3><ul class="review">${review.map((x, j) => `<li><span class="${x.ok ? 'ok' : 'no'}">${x.ok ? '✓' : '✗'}</span> <b>${j + 1}.</b> ${esc(x.p)} ${x.big ? `<i>${esc(x.big)}</i>` : ''}<br><span class="muted">${def.style === 'parent' ? (x.ok ? 'Read correctly' : 'Not yet') : x.pic ? (x.ok ? 'Correct' : 'Picture answer: try this type again in practice') : `Your answer: ${esc(x.given)}${x.ok ? '' : ` · Correct answer: <b>${esc(x.right)}</b>`}`}</span>${x.work ? stepList(x.work, 'work small') : ''}</li>`).join('')}</ul></div>
       <div class="actions"><button class="btn primary big" style="max-width:420px" data-a="tests">Back to tests</button></div></div>`;
   };
 
@@ -5147,6 +5763,7 @@ draft|I wrote a first draft of my story.
         <div class="field"><label for="qn">Questions per session</label><select id="qn" data-a="none">${[8, 10, 12, 16, 20, 25].map((n) => `<option ${((s.n || (y <= 1 ? 12 : 16)) === n) ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
         ${sw('autoRead', 'Read questions aloud', s.autoRead, 'Good for younger children. Spelling and listening questions are always read.')}
         ${sw('hintsOn', 'Give a hint before showing the answer', s.hints !== 'answer')}
+        ${sw('lessons', 'Show how to do it before a new skill', s.lessons !== false, 'A short lesson with a worked example, the first time each skill comes up.')}
         ${sw('typing', 'Type spellings on the keyboard', s.typing, 'Off: build words with letter tiles instead.')}
       </div>
       <div class="panel"><h3>Subjects</h3>${TT.SUBJECTS.map((S) => sw('subj:' + S.id, S.name, st[S.id] != null ? st[S.id] : S.on(y))).join('')}</div>
@@ -5167,7 +5784,7 @@ draft|I wrote a first draft of my story.
     else c.settings[k] = v;
     St.saveChild(c);
   };
-  A.creset = (el) => confirmBox('Reset all progress for this child? This cannot be undone.', () => { St.data.prog[el.dataset.c] = E.newProgress(); St.saveProg(el.dataset.c); toast('Progress reset.'); go('parent', { tab: el.dataset.c }); });
+  A.creset = (el) => confirmBox('Reset all progress for this child? This cannot be undone.', () => { St.data.prog[el.dataset.c] = Object.assign(E.newProgress(), { r0: now() }); St.saveProg(el.dataset.c); toast('Progress reset.'); go('parent', { tab: el.dataset.c }); });
   A.cremove = (el) => confirmBox('Remove this child and delete all their progress, on every device? This cannot be undone.', () => { St.removeChild(el.dataset.c); go('parent', { tab: (fam().children[0] || {}).id || 'family' }); });
 
   function familyPanel() {

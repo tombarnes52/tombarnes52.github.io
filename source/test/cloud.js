@@ -37,6 +37,14 @@ function device() {
   await A.run(); await B.run();
   assert.strictEqual(SB.data.family.children.length, 2); assert.strictEqual(SB.prog(one.id).sessions.length, 1);
   console.log('ok   children and progress reach the second device');
+  // a reset on one device sticks, even though the other still holds the old progress
+  const EA = A.TT.engine; SA.prog(two.id).sessions.push({ id: 'old', t: 5, u: 5, d: '2026-12-01', n: 9, c: 9, st: 9 }); SA.prog(two.id).sk['m.pv.count10'] = { n: 9, h: [1], s: 'M', t: 5 }; SA.saveProg(two.id); await A.run(); await B.run();
+  assert.strictEqual(SB.prog(two.id).sessions.length, 1);
+  SA.data.prog[two.id] = Object.assign(EA.newProgress(), { r0: Date.now() }); SA.saveProg(two.id); await A.run(); await B.run(); await SB.pull(); await B.run(); await A.run();
+  assert.strictEqual(SA.prog(two.id).sessions.length, 0); assert.strictEqual(SB.prog(two.id).sessions.length, 0); assert.strictEqual(Object.keys(SB.prog(two.id).sk).length, 0);
+  const tn = Date.now() + 5000; SB.prog(two.id).sessions.push({ id: 'new', t: tn, u: tn, d: '2026-12-24', n: 1, c: 1, st: 1 }); SB.saveProg(two.id); await B.run(); await A.run(); assert.strictEqual(SA.prog(two.id).sessions.length, 1);
+  SA.prog(two.id).sessions = []; SB.prog(two.id).sessions = []; docs.set(`families/fam/kids/${two.id}`, { json: JSON.stringify(SA.prog(two.id)), u: 1 });
+  console.log('ok   resetting progress sticks on every device');
   // a failed save is retried, not lost
   failNext = 1; SA.prog(two.id).sessions.push({ id: 's2', t: 2, u: 2, d: '2026-12-24', n: 5, c: 5, st: 5 }); SA.saveProg(two.id);
   await SA.pushNow(); assert.strictEqual(SA.sync.status, 'error'); assert(SA.dirty.kids.has(two.id));

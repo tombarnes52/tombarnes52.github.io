@@ -1,7 +1,6 @@
 // Generates many questions for every skill and checks them
 const load = require('./load');
-const files = (process.env.FILES || 'core.js,engine.js,maths.js,phonics.js,spelling.js,sentences.js,grammar.js,reading.js,reasoning.js').split(',');
-const TT = load(files);
+const TT = load(process.env.FILES && process.env.FILES.split(','));
 const N = Number(process.env.N || 300);
 const only = process.env.ONLY;
 let bad = 0, total = 0;

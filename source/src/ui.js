@@ -295,11 +295,11 @@
     if (!s.items.length) { toast('Nothing to practise here yet!'); return; }
     const y = TT.childYear(c);
     UI.ses = { id: TT.uid(), kind: 'practice', starsBefore: E.stars(pr), subj: subj || 'mixed', items: s.items, i: 0, start: now(), stars: 0, correct: 0, answered: 0, levelUps: [], jumps: [], log: [], tries: 0, st: {}, r, ctx: Object.assign({ year: y, child: c }, ctx), allow: (c.settings.autoRead ? 3 : 0) + (y <= 1 ? 2 : 0), placing: s.items.some((x) => x.mode === 'place'), checking: s.items.some((x) => x.mode === 'check') };
-    go('play');
+    if (!maybeLesson()) go('play');
   }
   const qTag = (it) => {
     const sk = TT.skillById[it.skillId], s = sk.subj;
-    const lab = it.mode === 'place' ? 'Finding your level' : it.mode === 'check' ? 'Check-in: a harder one' : it.mode === 'review' ? 'Remember this?' : it.mode === 'stretch' ? 'Challenge!' : it.mode === 'scaffold' ? 'Warm-up' : TT.subjectById[s].short;
+    const lab = it.mode === 'place' ? 'Finding your level' : it.mode === 'check' ? 'Check-in: a harder one' : it.mode === 'review' ? 'Remember this?' : it.mode === 'stretch' ? 'Challenge!' : it.mode === 'scaffold' ? 'Warm-up' : it.mode === 'again' ? 'Another go' : it.mode === 'focus' ? 'From your test' : TT.subjectById[s].short;
     return `<span class="qtag" style="background:${COL[s]}">${lab}</span>`;
   };
   function qBody(q, withPassage) {
@@ -324,7 +324,7 @@
       const v = S.v || '';
       const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', q.decimal ? '.' : q.neg ? '−' : '', '0', '⌫'];
       return `<div class="answerbox">${q.prefix ? `<span>${esc(q.prefix)}</span>` : ''}<span id="nv">${v ? esc(v) : '<span class="ph">?</span>'}</span>${q.unit ? `<span class="muted" style="font-size:26px">${esc(q.unit)}</span>` : ''}</div>
-        <div class="keypad">${keys.map((k) => (k ? `<button class="k" data-a="nkey" data-v="${k}" ${S.lock ? 'disabled' : ''}>${k}</button>` : '<span></span>')).join('')}<button class="k go" data-a="ncheck" ${S.lock ? 'disabled' : ''}>${UI.ses && UI.ses.kind === 'test' ? 'Save answer' : 'Check ✓'}</button></div>`;
+        ${S.lock ? '' : `<div class="keypad">${keys.map((k) => (k ? `<button class="k" data-a="nkey" data-v="${k}" ${S.lock ? 'disabled' : ''}>${k}</button>` : '<span></span>')).join('')}<button class="k go" data-a="ncheck" ${S.lock ? 'disabled' : ''}>${UI.ses && UI.ses.kind === 'test' ? 'Save answer' : 'Check ✓'}</button></div>`}`;
     }
     if (q.type === 'text') return `<input class="textin" id="ti" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" value="${esc(S.v || '')}" ${S.lock ? 'disabled' : ''} aria-label="Your answer"><div class="actions"><button class="btn primary" data-a="tcheck" ${S.lock ? 'disabled' : ''}>${UI.ses && (UI.ses.kind === 'test' || UI.ses.mock) ? 'Save answer' : 'Check ✓'}</button></div>`;
     if (q.type === 'tiles') {
@@ -343,12 +343,52 @@
     return '';
   }
 
+  /* ---------------- teaching ---------------- */
+  const stepList = (l, cls) => `<ol class="steps ${cls || ''}">${l.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>`;
+  const skillName = (id) => TT.skillById[id].title.replace(/ \(set (\d+)\).*$/, ' (set $1)');
+  // a worked example to go with the lesson: a question of the same kind, with its working and answer
+  function lessonExample(id, r, ctx) {
+    const sk = TT.skillById[id];
+    if (sk.subj === 'phonics' || /^(s\.y\d+\.(cew|list|days)|r\.p\.)/.test(id)) return null;
+    for (let i = 0; i < 8; i++) { const q = E.gen(sk, r, Object.assign({}, ctx, { noAudio: true, typing: false })); if (q && !Array.isArray(q) && ['choice', 'number', 'order', 'text'].includes(q.type)) return q; }
+    return null;
+  }
+  // how this question is worked out: step-by-step working if there is some, else its explanation
+  const workFor = (id, q) => TT.working(id, q) || (q.explain && !/^(The answer is|Answer:|It is spelt)/.test(q.explain) ? [q.explain] : null);
+  const ansHtml = (q) => { if (q.type !== 'choice') return esc(TT.answerText(q)); const o = q.options.find((x) => x.k === q.answer) || {}; return o.h || esc(o.t); };
+  VIEWS.lesson = () => {
+    const s = UI.ses, L = s.lesson, sk = TT.skillById[L.id], ex = L.ex, how = TT.LESSONS[L.id];
+    const w = ex && workFor(L.id, ex);
+    return `<header class="top"><div class="in qtop"><button class="iconbtn" data-a="quit" aria-label="Stop">✕</button><div class="prog"><i style="width:${pct(s.i, s.items.length)}%"></i></div><span class="chip">⭐ ${s.stars}</span></div></header>
+      <div class="wrap"><div class="qcard lesson"><span class="qtag" style="background:${COL[sk.subj]}">${L.again ? 'How to do it' : 'Something new'}</span>
+      <div class="qprompt">${tts.ok ? '<button class="say" data-a="lessonsay" aria-label="Read it to me">🔊</button>' : ''}<div><b>${esc(skillName(L.id))}</b></div></div>
+      ${stepList(how)}
+      ${ex ? `<div class="example"><h3>Watch one</h3>${qBody(ex).replace(/<button class="say"[^>]*>.*?<\/button>/, '')}${L.show ? `${w ? stepList(w, 'work') : ''}<p class="exans">Answer: <b>${ansHtml(ex)}</b></p>` : `<button class="btn blue" data-a="lessonshow">Show me how it's done</button>`}</div>` : ''}
+      <div class="actions"><button class="btn primary big" data-a="lessongo">My turn!</button></div></div></div>`;
+  };
+  AFTER.lesson = () => { const s = UI.ses, L = s.lesson; if (!L.spoken) { L.spoken = true; if (tts.ok && kid().settings.autoRead) A.lessonsay(); } };
+  A.lessonsay = () => { const L = UI.ses.lesson; tts.speakParts([skillName(L.id)].concat(TT.LESSONS[L.id]), 500); };
+  A.lessonshow = () => {
+    const s = UI.ses, L = s.lesson; L.show = true; render();
+    if (tts.ok && kid().settings.autoRead) { const w = workFor(L.id, L.ex); tts.speakParts((w || []).concat('The answer is ' + (plain(ansHtml(L.ex)) || 'this one')), 500); }
+  };
+  A.lessongo = () => { const s = UI.ses, id = s.lesson.id; tts.stop(); E.lessonSeen(prog(), id, now()); St.saveProg(kid().id); s.lesson = null; s.st.shownAt = 0; go('play'); };
+  // before showing question i: is it the first time they have met this skill?
+  function maybeLesson() {
+    const s = UI.ses, it = s.items[s.i];
+    if (s.kind !== 'practice' || !E.needsLesson(prog(), it) || kid().settings.lessons === false) return false;
+    s.lesson = { id: it.skillId, ex: lessonExample(it.skillId, s.r, s.ctx) }; go('lesson'); return true;
+  }
+  // "Show me how" during a question: the steps appear, and the answer then counts as helped rather than right first time
+  A.how = () => { const s = UI.ses, st = s.st; st.how = !st.how; if (st.how) { st.helped = true; if (tts.ok && kid().settings.autoRead) tts.speakParts(TT.LESSONS[s.items[s.i].skillId], 400); } render(); };
+
   VIEWS.play = () => {
     const s = UI.ses, it = s.items[s.i], q = it.q;
     const st = s.st || (s.st = {});
+    const canHelp = !['place', 'check'].includes(it.mode) && TT.LESSONS[it.skillId] && !st.lock;
     const fb = st.fb ? `<div class="fb ${st.fb.k}">${st.fb.h}</div>` : '';
     return `<header class="top"><div class="in qtop"><button class="iconbtn" data-a="quit" aria-label="Stop">✕</button><div class="prog"><i style="width:${pct(s.i, s.items.length)}%"></i></div><span class="chip">⭐ ${s.stars}</span></div></header>
-      <div class="wrap"><div class="qcard">${qTag(it)}${s.placing && s.i === 0 ? '<div class="banner blue">Let\'s find your level! Some questions might be easy and some tricky. Just do your best.</div>' : s.checking && s.i === 0 ? '<div class="banner blue">Check-in time! A few harder questions to see if you\'re ready to jump ahead. Just do your best.</div>' : ''}${qBody(q, true)}<div id="aa">${answerArea(q, st)}</div>${fb}
+      <div class="wrap"><div class="qcard">${qTag(it)}${s.placing && s.i === 0 ? '<div class="banner blue">Let\'s find your level! Some questions might be easy and some tricky. Just do your best.</div>' : s.checking && s.i === 0 ? '<div class="banner blue">Check-in time! A few harder questions to see if you\'re ready to jump ahead. Just do your best.</div>' : ''}${qBody(q, true)}<div id="aa">${answerArea(q, st)}</div>${canHelp && !st.how ? '<p class="center"><button class="link" data-a="how">💡 Show me how</button></p>' : ''}${canHelp && st.how ? `<div class="howbox"><h3>How to do it</h3>${stepList(TT.LESSONS[it.skillId])}</div>` : ''}${fb}
       ${st.next ? `<div class="actions"><button class="btn primary big" data-a="next">Next →</button></div>` : ''}</div></div>`;
   };
   AFTER.play = () => {
@@ -385,11 +425,11 @@
     if (st.lock) return;
     const ok = TT.check(q, resp);
     if (ok) {
-      const score = s.tries === 0 ? 1 : 0.5;
-      record(it, score, s.tries === 0 ? now() - (st.shownAt || now()) : 0);
+      const first = s.tries === 0 && !st.helped, score = first ? 1 : 0.5;
+      record(it, score, first ? now() - (st.shownAt || now()) : 0);
       st.lock = true; if (q.type === 'choice') { st.sel = resp; st.reveal = true; }
-      if (s.tries === 0) { s.stars++; s.correct++; starPop(); }
-      st.fb = { k: 'good', h: `<b class="fbh">${PRAISE[Math.floor(Math.random() * PRAISE.length)]}</b>${s.tries ? 'You worked it out.' : ''}` };
+      if (first) { s.stars++; s.correct++; starPop(); }
+      st.fb = { k: 'good', h: `<b class="fbh">${PRAISE[Math.floor(Math.random() * PRAISE.length)]}</b>${first ? '' : 'You worked it out.'}` };
       render();
       if (c.settings.autoRead && tts.ok) tts.speak(plain(st.fb.h));
       clearTimeout(s.adv); s.adv = setTimeout(() => { if (UI.view === 'play' && UI.ses === s) A.next(); }, q.type === 'choice' ? 1100 : 1300);
@@ -408,11 +448,21 @@
     }
     record(it, 0);
     st.lock = true; st.reveal = true; if (q.type === 'choice') st.wrong = (st.wrong || []).concat(resp);
-    const ans = q.type === 'choice' ? plain((q.options.find((o) => o.k === q.answer) || {}).h) || TT.answerText(q) : TT.answerText(q);
-    st.fb = { k: 'bad', h: it.mode === 'place' || it.mode === 'check' ? `<b class="fbh">That's OK!</b>The answer was ${q.type === 'choice' && q.options.find((o) => o.k === q.answer).h ? 'the one shown in green' : '<b>' + esc(ans) + '</b>'}.` : `<b class="fbh">The answer is ${q.type === 'choice' && (q.options.find((o) => o.k === q.answer) || {}).h ? 'the one in green' : esc(ans)}.</b>${esc(q.explain || '')}` };
+    const quiet = it.mode === 'place' || it.mode === 'check', opt = q.type === 'choice' && (q.options.find((o) => o.k === q.answer) || {});
+    const ans = opt ? plain(opt.h) || TT.answerText(q) : TT.answerText(q), pic = opt && opt.h;
+    if (quiet) st.fb = { k: 'bad', h: `<b class="fbh">That's OK!</b>The answer was ${pic ? 'the one shown in green' : '<b>' + esc(ans) + '</b>'}.` };
+    else {
+      const sk = TT.skillById[it.skillId], work = TT.working(it.skillId, q), how = TT.LESSONS[it.skillId];
+      const given = q.type === 'choice' ? (q.options.find((o) => o.k === resp) || {}).t || '' : typeof resp === 'string' ? resp : '';
+      const spelt = /\.(cew|list|days)/.test(it.skillId) && !/ /.test(ans) && given && TT.normText(given) !== TT.normText(ans) ? W.diff(given, ans) : null;
+      const body = work ? stepList(work, 'work') : `${q.explain && !/^(The answer is|It is spelt)/.test(q.explain) ? `<p>${esc(q.explain)}</p>` : ''}${q.look ? `<p class="look">Look back here: <q>${esc(q.look)}</q></p>` : ''}${how && !q.look ? `<p class="howt">Remember:</p>${stepList(how)}` : ''}`;
+      const again = E.another(s, prog(), s.r, s.ctx);
+      st.fb = { k: 'bad', h: `<b class="fbh">The answer is ${pic ? 'the one in green' : spelt ? `<span class="wkans">${spelt.map((x) => (x.ok ? esc(x.ch) : `<mark>${esc(x.ch)}</mark>`)).join('')}</span>` : esc(ans)}.</b>${body}${again ? '<p class="muted">You\'ll get another one like this in a moment.</p>' : ''}`,
+        say: `The answer is ${pic ? 'the one in green' : ans}. ` + (work || [q.explain && !/^(The answer is|Answer:|It is spelt)/.test(q.explain) ? q.explain : ''].concat(q.look ? ['Look back here: ' + q.look] : how || [])).filter(Boolean).join(' ') };
+    }
     st.next = true;
     render();
-    if (tts.ok && c.settings.autoRead) tts.speak(plain(st.fb.h));
+    if (tts.ok && c.settings.autoRead) tts.speak(st.fb.say || plain(st.fb.h));
   }
   function record(it, score, ms) {
     const s = UI.ses, c = kid(), pr = prog();
@@ -424,7 +474,7 @@
     const ad = E.adapt(s, pr, s.r, s.ctx);
     if (ad === 'up') setTimeout(() => toast("You're flying! Let's try something harder."), ev.mastered ? 2900 : 400);
     // a right first answer adds its star just after this, so count it here
-    logSession(s, pr, score === 1 && s.tries === 0 ? 1 : 0);
+    logSession(s, pr, score === 1 ? 1 : 0);
     St.saveProg(c.id);
   }
   const bonusOf = (s) => s.levelUps.length * 3 + s.jumps.length * 5;
@@ -436,9 +486,9 @@
     const s = UI.ses; clearTimeout(s.adv);
     if (s.kind === 'weekly') return wkNext();
     if (s.i + 1 >= s.items.length) return finishSession();
-    s.i++; s.tries = 0; s.st = {}; render(); window.scrollTo(0, 0);
+    s.i++; s.tries = 0; s.st = {}; if (!maybeLesson()) render(); window.scrollTo(0, 0);
   };
-  A.quit = () => { const s = UI.ses; clearTimeout(s && s.adv); if (s && s.kind === 'weekly') { if (s.mock) return confirmBox('Stop the practice test? Your score will not be saved.', () => go('wk'), () => {}); return s.answered ? wkFinish() : go('wk'); } if (s && s.kind === 'test') return confirmBox('Stop this test? It will not be saved.', () => { clearInterval(s.timer); go('tests'); }, () => {}); if (s && s.answered) finishSession(); else go('home'); };
+  A.quit = () => { const s = UI.ses; clearTimeout(s && s.adv); tts.stop(); if (s && s.kind === 'weekly') { if (s.mock) return confirmBox('Stop the practice test? Your score will not be saved.', () => go('wk'), () => {}); return s.answered ? wkFinish() : go('wk'); } if (s && s.kind === 'test') return confirmBox('Stop this test? It will not be saved.', () => { clearInterval(s.timer); go('tests'); }, () => {}); if (s && s.answered) finishSession(); else go('home'); };
   function finishSession() {
     const s = UI.ses, c = kid(), pr = prog(), t = now();
     const bonus = bonusOf(s), before = s.starsBefore;
@@ -681,7 +731,7 @@
       const given = s.ans[j] == null || s.ans[j] === '' ? '—' : it.q.type === 'choice' ? plain((it.q.options.find((o) => o.k === s.ans[j]) || {}).h) || (it.q.options.find((o) => o.k === s.ans[j]) || {}).t : Array.isArray(s.ans[j]) ? s.ans[j].join(', ') : s.ans[j];
       const right = it.q.type === 'choice' ? plain((it.q.options.find((o) => o.k === it.q.answer) || {}).h) || TT.answerText(it.q) : TT.answerText(it.q);
       const pp = plain(it.q.ph) || it.q.prompt || '', bb = String(it.q.big || it.q.sub || '');
-      return { p: pp, big: bb && !pp.includes(bb) ? bb : '', ok, given, right, pic: it.q.type === 'choice' && !!(it.q.options[0] || {}).h };
+      return { p: pp, big: bb && !pp.includes(bb) ? bb : '', ok, given, right, pic: it.q.type === 'choice' && !!(it.q.options[0] || {}).h, work: ok || t.style === 'parent' ? null : TT.working(it.skillId, it.q) || (it.q.look ? ['Look back here: ' + it.q.look] : workFor(it.skillId, it.q)) };
     });
     const max = t.style === 'adaptive' ? s.items.length : s.items.length;
     const res = { id: s.id, test: t.id, t: s.start, u: now(), secs: Math.round((now() - s.start) / 1000), score, max, by, st: Math.ceil(score / 2), lvl: s.levels.length ? Math.round((10 * s.levels.reduce((a, b) => a + b, 0)) / s.levels.length) / 10 : undefined };
@@ -694,7 +744,7 @@
     const { res, review, def } = UI.result;
     return `${top('', 'Test finished')}<div class="wrap"><div class="done">${TT.S.pip('happy')}<h1>${res.score} out of ${res.max}</h1><p class="muted">${pct(res.score, res.max)}% · ${minutes(res.secs * 1000)} minute${minutes(res.secs * 1000) === 1 ? '' : 's'}${res.lvl ? ` · average level reached: Year ${res.lvl}` : ''}</p></div>
       <div class="panel"><h3>By section</h3><ul class="list">${Object.entries(res.by).map(([k, v]) => `<li><b>${esc(k)}</b>: ${v[0]} / ${v[1]}</li>`).join('')}</ul></div>
-      <div class="panel"><h3>Check your answers</h3><ul class="review">${review.map((x, j) => `<li><span class="${x.ok ? 'ok' : 'no'}">${x.ok ? '✓' : '✗'}</span> <b>${j + 1}.</b> ${esc(x.p)} ${x.big ? `<i>${esc(x.big)}</i>` : ''}<br><span class="muted">${def.style === 'parent' ? (x.ok ? 'Read correctly' : 'Not yet') : x.pic ? (x.ok ? 'Correct' : 'Picture answer: try this type again in practice') : `Your answer: ${esc(x.given)}${x.ok ? '' : ` · Correct answer: <b>${esc(x.right)}</b>`}`}</span></li>`).join('')}</ul></div>
+      <div class="panel"><h3>Check your answers</h3><ul class="review">${review.map((x, j) => `<li><span class="${x.ok ? 'ok' : 'no'}">${x.ok ? '✓' : '✗'}</span> <b>${j + 1}.</b> ${esc(x.p)} ${x.big ? `<i>${esc(x.big)}</i>` : ''}<br><span class="muted">${def.style === 'parent' ? (x.ok ? 'Read correctly' : 'Not yet') : x.pic ? (x.ok ? 'Correct' : 'Picture answer: try this type again in practice') : `Your answer: ${esc(x.given)}${x.ok ? '' : ` · Correct answer: <b>${esc(x.right)}</b>`}`}</span>${x.work ? stepList(x.work, 'work small') : ''}</li>`).join('')}</ul></div>
       <div class="actions"><button class="btn primary big" style="max-width:420px" data-a="tests">Back to tests</button></div></div>`;
   };
 
@@ -823,6 +873,7 @@
         <div class="field"><label for="qn">Questions per session</label><select id="qn" data-a="none">${[8, 10, 12, 16, 20, 25].map((n) => `<option ${((s.n || (y <= 1 ? 12 : 16)) === n) ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
         ${sw('autoRead', 'Read questions aloud', s.autoRead, 'Good for younger children. Spelling and listening questions are always read.')}
         ${sw('hintsOn', 'Give a hint before showing the answer', s.hints !== 'answer')}
+        ${sw('lessons', 'Show how to do it before a new skill', s.lessons !== false, 'A short lesson with a worked example, the first time each skill comes up.')}
         ${sw('typing', 'Type spellings on the keyboard', s.typing, 'Off: build words with letter tiles instead.')}
       </div>
       <div class="panel"><h3>Subjects</h3>${TT.SUBJECTS.map((S) => sw('subj:' + S.id, S.name, st[S.id] != null ? st[S.id] : S.on(y))).join('')}</div>
@@ -843,7 +894,7 @@
     else c.settings[k] = v;
     St.saveChild(c);
   };
-  A.creset = (el) => confirmBox('Reset all progress for this child? This cannot be undone.', () => { St.data.prog[el.dataset.c] = E.newProgress(); St.saveProg(el.dataset.c); toast('Progress reset.'); go('parent', { tab: el.dataset.c }); });
+  A.creset = (el) => confirmBox('Reset all progress for this child? This cannot be undone.', () => { St.data.prog[el.dataset.c] = Object.assign(E.newProgress(), { r0: now() }); St.saveProg(el.dataset.c); toast('Progress reset.'); go('parent', { tab: el.dataset.c }); });
   A.cremove = (el) => confirmBox('Remove this child and delete all their progress, on every device? This cannot be undone.', () => { St.removeChild(el.dataset.c); go('parent', { tab: (fam().children[0] || {}).id || 'family' }); });
 
   function familyPanel() {

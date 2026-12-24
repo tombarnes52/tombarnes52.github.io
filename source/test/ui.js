@@ -45,7 +45,7 @@ const W = Number(process.env.W || 820), H = Number(process.env.H || 1100);
   const playSession = async (label, p, maxQ, shotsAt) => {
     const types = {};
     for (let n = 0; n < (maxQ || 40); n++) {
-      const view = await page.evaluate(() => TT.ui.view);
+      const view = await page.evaluate(() => { if (TT.ui.view === 'lesson') document.querySelector('[data-a=lessongo]').click(); return TT.ui.view; });
       if (view !== 'play') break;
       const info = await page.evaluate(() => { const it = TT.ui.ses.items[TT.ui.ses.i]; return { t: it.q.type, s: it.skillId }; });
       if (shotsAt && (shotsAt.includes(n) || !types[info.t])) await shot(`${label}-q${String(n).padStart(2, '0')}-${info.s}`);

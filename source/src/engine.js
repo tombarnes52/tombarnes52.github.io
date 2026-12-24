@@ -388,6 +388,29 @@
     return E.record(prog, item.skillId, score, sid, now, item.mode, ms, allow);
   }
 
+  /* teaching: show a skill's lesson the first time a child meets it in practice */
+  E.needsLesson = function (prog, it) {
+    if (!it || !['learn', 'stretch', 'focus'].includes(it.mode) || !(TT.LESSONS || {})[it.skillId]) return false;
+    if ((prog.les || {})[it.skillId]) return false;
+    const rec = prog.sk[it.skillId];
+    return !rec || !rec.n;
+  };
+  E.lessonSeen = function (prog, id, now) { prog.les = prog.les || {}; prog.les[id] = now || Date.now(); };
+  // after a mistake, bring in another question of the same kind a moment later (at most once per skill, three per session)
+  E.another = function (ses, prog, r, ctx) {
+    const it = ses.items[ses.i];
+    if (!it || it.grp || !['learn', 'stretch', 'review', 'focus'].includes(it.mode)) return false;
+    ses.again = ses.again || {};
+    if (ses.again[it.skillId] || Object.keys(ses.again).length >= 3) return false;
+    if (ses.items.slice(ses.i + 1, ses.i + 4).some((x) => x.skillId === it.skillId)) return false;
+    const used = new Set(ses.items.map((x) => E.sig(x.skillId, x.q)));
+    const q = E.fresh(TT.skillById[it.skillId], r, ctx, prog, used);
+    if (!q || q._rep || Array.isArray(q)) return false;
+    ses.again[it.skillId] = 1;
+    ses.items.splice(Math.min(ses.items.length, ses.i + 2), 0, { skillId: it.skillId, q, mode: 'again', subj: it.subj });
+    return true;
+  };
+
   /* keep the session's entry up to date after every answer, so closing the app early loses nothing */
   E.saveSession = function (prog, entry) {
     for (let i = prog.sessions.length - 1; i >= 0 && i >= prog.sessions.length - 20; i--) if (prog.sessions[i].id === entry.id) { prog.sessions[i] = entry; return; }
@@ -515,10 +538,22 @@
     return out.sort((a, b) => b.m - a.m);
   };
 
+  // the part of a progress record that happened after time t0
+  E.since = function (p, t0) {
+    const out = Object.assign({}, p, { r0: t0 }), obj = (o, f) => Object.fromEntries(Object.entries(o || {}).filter(([, v]) => f(v)));
+    out.sk = obj(p.sk, (x) => (x.t || 0) > t0);
+    for (const k of ['sessions', 'tests', 'writing', 'ev', 'snap', 'wa', 'focus']) if (p[k]) out[k] = p[k].filter((x) => (x.t || 0) > t0);
+    for (const k of ['plS', 'ck', 'les']) if (p[k]) out[k] = obj(p[k], (v) => v > t0);
+    if (p.tt) out.tt = obj(p.tt, (x) => (x.t || 0) > t0);
+    return out;
+  };
   /* merge two progress objects (sync) */
   E.mergeProgress = function (a, b) {
     if (!a) return b; if (!b) return a;
-    const out = E.newProgress();
+    // a reset on one device wins: anything from before it is dropped from the other copy
+    const r0 = Math.max(a.r0 || 0, b.r0 || 0);
+    if (r0 && (a.r0 || 0) !== (b.r0 || 0)) { if ((a.r0 || 0) < r0) a = E.since(a, r0); else b = E.since(b, r0); }
+    const out = E.newProgress(); if (r0) out.r0 = r0;
     const ids = new Set(Object.keys(a.sk || {}).concat(Object.keys(b.sk || {})));
     for (const id of ids) {
       const x = (a.sk || {})[id], y = (b.sk || {})[id];
@@ -533,6 +568,7 @@
     if (out.ev.length > 400) out.ev = out.ev.slice(-400);
     out.snap = uni(a.snap, b.snap);
     if (a.wa || b.wa) { out.wa = uni(a.wa, b.wa); if (out.wa.length > 3000) out.wa = out.wa.slice(-3000); }
+    if (a.les || b.les) { out.les = {}; for (const k of new Set(Object.keys(a.les || {}).concat(Object.keys(b.les || {})))) out.les[k] = Math.max((a.les || {})[k] || 0, (b.les || {})[k] || 0); }
     out.ck = {};
     for (const k of new Set(Object.keys(a.ck || {}).concat(Object.keys(b.ck || {})))) out.ck[k] = Math.max((a.ck || {})[k] || 0, (b.ck || {})[k] || 0);
     if (out.sessions.length > 2000) out.sessions = out.sessions.slice(-2000);

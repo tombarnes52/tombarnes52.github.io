@@ -321,3 +321,16 @@ svg.nvr { width: 74px; height: 74px; background: var(--card); border: 2px solid 
 .wkg.mid { border-color: var(--sun); }
 .wkg .snt { font-size: 13px; color: var(--muted); line-height: 1.3; }
 .wkg .snt.nos { color: var(--bad); font-weight: 600; }
+
+/* teaching */
+.steps { margin: 6px 0 12px; padding: 0; list-style: none; counter-reset: st; display: grid; gap: 10px; }
+.steps li { counter-increment: st; position: relative; padding-left: 44px; font-size: 20px; line-height: 1.4; min-height: 32px; }
+.steps li::before { content: counter(st); position: absolute; left: 0; top: 0; width: 32px; height: 32px; border-radius: 50%; background: var(--blue); color: #fff; font: 600 17px/32px var(--fh); text-align: center; }
+.steps.work li::before { background: var(--coral); }
+.steps.small li { font-size: 16px; padding-left: 34px; min-height: 24px; } .steps.small li::before { width: 24px; height: 24px; font-size: 13px; line-height: 24px; }
+.lesson .example, .howbox { background: var(--soft); border: 2px solid var(--line); border-radius: 18px; padding: 14px 18px; margin: 16px 0; }
+.lesson .example h3, .howbox h3 { margin: 0 0 8px; }
+.lesson .example .qprompt { font-size: 22px; }
+.exans { font-size: 22px; margin: 10px 0 2px; display: flex; align-items: center; gap: 10px; }
+.fb .howt { font-weight: 700; margin: 8px 0 4px; } .fb p { margin: 6px 0; } .fb .steps li { font-size: 18px; }
+.fb .look q { background: var(--sunSoft); border-radius: 6px; padding: 0 4px; }
