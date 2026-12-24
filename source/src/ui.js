@@ -673,9 +673,9 @@
     if (t.style === 'writing') { const list = TT.WRITING[t.level]; UI.writing = { test: t, prompt: r.pick(list), start: now() }; return go('writing'); }
     let items = [];
     if (t.style === 'adaptive') items = [];
-    else items = t.build(r, { year: y });
-    UI.ses = { id: TT.uid(), kind: 'test', def: t, items, i: 0, ans: [], start: now(), st: {}, r, lvl: Math.max(3, Math.min(6, y)), sec: 0, secN: 0, levels: [] };
-    if (t.style === 'adaptive') { const first = TT.adaptiveNext(r, t, 0, UI.ses.lvl); UI.ses.items.push(first); UI.ses.total = t.sections.reduce((a, s) => a + s[2], 0); }
+    else items = t.build(r, { year: y, prog: prog(), child: c });
+    UI.ses = { id: TT.uid(), kind: 'test', def: t, items, i: 0, ans: [], start: now(), st: {}, r, lvl: Math.max(3, Math.min(6, y)), sec: 0, secN: 0, levels: [], used: new Set() };
+    if (t.style === 'adaptive') { const first = TT.adaptiveNext(r, t, 0, UI.ses.lvl, prog(), UI.ses.used); UI.ses.items.push(first); UI.ses.total = t.sections.reduce((a, s) => a + s[2], 0); }
     UI.ses.deadline = now() + t.minutes * 60000;
     UI.ses.timer = setInterval(testTick, 1000);
     if (t.style === 'timed') UI.ses.qDeadline = now() + t.perQ * 1000;
@@ -721,7 +721,7 @@
       s.secN++;
       if (s.secN >= t.sections[s.sec][2]) { s.sec++; s.secN = 0; }
       if (s.sec >= t.sections.length) return finishTest();
-      const nx = TT.adaptiveNext(s.r, t, s.sec, s.lvl);
+      const nx = TT.adaptiveNext(s.r, t, s.sec, s.lvl, prog(), s.used);
       if (!nx) return finishTest();
       s.items.push(nx);
     }
@@ -749,15 +749,21 @@
     });
     const max = t.style === 'adaptive' ? s.items.length : s.items.length;
     const res = { id: s.id, test: t.id, t: s.start, u: now(), secs: Math.round((now() - s.start) / 1000), score, max, by, st: Math.ceil(score / 2), lvl: s.levels.length ? Math.round((10 * s.levels.reduce((a, b) => a + b, 0)) / s.levels.length) / 10 : undefined };
-    pr.tests.push(res); St.saveProg(c.id); St.flush();
-    UI.result = { res, review, def: t };
+    pr.tests.push(res);
+    // what was missed comes back in practice; nothing asked here is asked again soon
+    const answered = (j) => s.ans[j] != null && s.ans[j] !== '' && !(Array.isArray(s.ans[j]) && !s.ans[j].length);
+    const next = E.applyTest(pr, c, t.id, s.items.map((it, j) => ({ skillId: it.skillId, ok: review[j].ok, answered: answered(j) })), s.id, now());
+    s.items.forEach((it, j) => { if (answered(j)) E.seen(pr, it); });
+    St.saveProg(c.id); St.flush();
+    UI.result = { res, review, def: t, next };
     go('testdone');
     if (pct(score, max) >= 80) confetti();
   }
   VIEWS.testdone = () => {
-    const { res, review, def } = UI.result;
+    const { res, review, def, next } = UI.result, nf = ((next && next.focus) || []).map((id) => TT.skillById[id].title), blank = review.filter((x) => x.given === '—').length;
     return `${top('', 'Test finished')}<div class="wrap"><div class="done">${TT.S.pip('happy')}<h1>${res.score} out of ${res.max}</h1><p class="muted">${pct(res.score, res.max)}% · ${minutes(res.secs * 1000)} minute${minutes(res.secs * 1000) === 1 ? '' : 's'}${res.lvl ? ` · average level reached: Year ${res.lvl}` : ''}</p></div>
       <div class="panel"><h3>By section</h3><ul class="list">${Object.entries(res.by).map(([k, v]) => `<li><b>${esc(k)}</b>: ${v[0]} / ${v[1]}</li>`).join('')}</ul></div>
+      ${nf.length ? `<div class="panel"><h3>What happens next</h3><p>These will come up in your next few practices until you've got them:</p><ul class="list">${nf.slice(0, 8).map((x) => `<li>🎯 ${esc(x)}</li>`).join('')}${nf.length > 8 ? `<li class="muted">and ${nf.length - 8} more</li>` : ''}</ul>${blank ? `<p class="small muted">${blank} question${blank > 1 ? 's were' : ' was'} left blank. ${blank > 1 ? 'They are' : 'It is'} not counted here.</p>` : ''}</div>` : ''}
       <div class="panel"><h3>Check your answers</h3><ul class="review">${review.map((x, j) => `<li><span class="${x.ok ? 'ok' : 'no'}">${x.ok ? '✓' : '✗'}</span> <b>${j + 1}.</b> ${esc(x.p)} ${x.big ? `<i>${esc(x.big)}</i>` : ''}<br><span class="muted">${def.style === 'parent' ? (x.ok ? 'Read correctly' : 'Not yet') : x.pic ? (x.ok ? 'Correct' : 'Picture answer: try this type again in practice') : `Your answer: ${esc(x.given)}${x.ok ? '' : ` · Correct answer: <b>${esc(x.right)}</b>`}`}</span>${x.work ? stepList(x.work, 'work small') : ''}</li>`).join('')}</ul></div>
       <div class="actions"><button class="btn primary big" style="max-width:420px" data-a="tests">Back to tests</button></div></div>`;
   };
@@ -803,6 +809,8 @@
     if (!c) return '';
     const pr = St.prog(c.id), y = TT.childYear(c), week = pr.sessions.filter((s) => now() - s.t < 7 * 864e5);
     const q = week.reduce((a, s) => a + (s.n || 0), 0), cr = week.reduce((a, s) => a + (s.c || 0), 0), mins = week.reduce((a, s) => a + Math.min(s.ms || 0, 3600000), 0);
+    const fl = E.focusList(pr), fdone = (pr.focus || []).filter((f) => f.x && now() - f.x < 30 * 864e5 && TT.skillById[f.id]);
+    const focusHtml = fl.length || fdone.length ? `<div class="panel"><h3>From practice tests</h3><p class="small muted">Anything missed in a test comes back in everyday practice, a few questions at a time, until it is right first time ${E.FOCUS_NEED === 2 ? 'twice in a row' : E.FOCUS_NEED + ' times in a row'}.</p>${fl.length ? `<ul class="list">${fl.slice(0, 12).map((f) => { const s = TT.skillById[f.id]; return `<li>🎯 <b>${esc(s.title)}</b> <span class="muted">· ${TT.subjectById[s.subj].short} · ${f.ok || 0} of ${E.FOCUS_NEED} right · ${esc((TT.testById[f.from] || {}).name || 'test')}, ${fmtDate(f.t)}</span></li>`; }).join('')}${fl.length > 12 ? `<li class="muted">and ${fl.length - 12} more</li>` : ''}</ul>` : ''}${fdone.length ? `<p class="small">✓ Put right in the last month: ${fdone.slice(-8).map((f) => esc(TT.skillById[f.id].title)).join('; ')}.</p>` : ''}</div>` : '';
     const strug = E.struggling(pr), ups = E.recentMastered(pr, 14);
     const subs = E.enabledSubjects(c);
     const rep = E.report(pr, c, 7), rep14 = E.report(pr, c, 14);
@@ -840,6 +848,7 @@
       </div>` : ''}
       <div class="panel"><h3>Recently levelled up</h3>${ups.length ? `<ul class="list">${ups.slice(0, 10).map((x) => `<li>⭐ ${esc(x.s.title)} <span class="muted">· ${fmtDate(x.m)}</span></li>`).join('')}</ul>` : '<p class="muted">Nothing yet in the last two weeks.</p>'}</div>
       <div class="panel"><h3>Subjects</h3><p class="small muted legend"><span class="dot m"></span> mastered <span class="dot p"></span> known from the level check <span class="dot l"></span> learning <span class="dot s"></span> finding it hard <span class="dot"></span> not started. "Mark as known" skips a skill; "Practise again" brings it back.</p>${subjHtml}</div>
+      ${focusHtml}
       <div class="panel"><h3>Practice tests and writing</h3>${tests.length ? `<ul class="list">${tests.map((t) => `<li><b>${esc((TT.testById[t.test] || {}).name || t.test)}</b>: ${t.score}/${t.max} (${pct(t.score, t.max)}%) <span class="muted">· ${fmtDate(t.t)}${t.lvl ? ` · level ${t.lvl}` : ''}</span></li>`).join('')}</ul>` : '<p class="muted">No tests yet.</p>'}
       ${pr.writing.length ? `<h4>Writing notes</h4><ul class="list">${pr.writing.slice(-5).reverse().map((w) => `<li>${w.score}/${w.of} · ${fmtDate(w.t)}${w.note ? ` · <i>${esc(w.note)}</i>` : ''}</li>`).join('')}</ul>` : ''}</div>`;
   }

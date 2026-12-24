@@ -1085,9 +1085,21 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
       }
       left = n - items.length;
     }
+    // 1c. skills missed in a practice test come back, a few each time
+    const fromTest = [];
+    if (!items.some((x) => x.mode === 'place')) {
+      for (const f of E.focusList(prog, now)) {
+        if (fromTest.length >= Math.min(FOCUS_PER, Math.ceil(left / 4))) break;
+        const s = TT.skillById[f.id];
+        if (!subjects.includes(s.subj) || now - f.u < 3600000 && f.ok) continue;
+        const q = E.fresh(s, r, ctx, prog, used);
+        if (q && !Array.isArray(q) && !q._rep) fromTest.push({ skillId: s.id, q, mode: 'focus', subj: s.subj });
+      }
+      left -= fromTest.length;
+    }
     // 2. reviews that are due
     const due = [];
-    for (const subj of subjects) for (const s of TT.skills) if (s.subj === subj) { const rec = prog.sk[s.id]; if (E.isM(rec) && rec.due <= now) due.push({ s, d: rec.due }); }
+    for (const subj of subjects) for (const s of TT.skills) if (s.subj === subj) { const rec = prog.sk[s.id]; if (E.isM(rec) && rec.due <= now && !fromTest.some((x) => x.skillId === s.id)) due.push({ s, d: rec.due }); }
     due.sort((a, b) => a.d - b.d);
     const nRev = Math.min(due.length, Math.round(left * (opts.reviewShare || 0.22)));
     const reviews = [];
@@ -1153,6 +1165,7 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
     if (passage.length) lb.splice(Math.ceil(lb.length / 2), 0, passage);
     let li = 0;
     rb.forEach((b) => { const at = Math.min(lb.length, li + 1 + Math.floor(r.f() * 3)); lb.splice(at, 0, b); li = at + 1; });
+    fromTest.forEach((x, i) => lb.splice(Math.min(lb.length, 1 + i * 3), 0, [x]));
     for (const b of lb) blocks.push(...b);
     const all = items.concat(blocks);
     // trim to n but never cut a group in half
@@ -1161,10 +1174,52 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
     return { items: out, year };
   };
 
+  /* ---------- practice tests steer practice ----------
+     prog.focus = [{ id: skill, t, u, ok, miss, from, x }]: skills missed in a test. Each comes back in later practice
+     until it is right first time twice in a row (then x is set, and the entry is kept so sync can't revive it). */
+  const FOCUS_NEED = 2, FOCUS_PER = 4, FOCUS_DAYS = 45;
+  E.FOCUS_NEED = FOCUS_NEED;
+  E.focusList = (prog, now) => (prog.focus || []).filter((f) => !f.x && (now || Date.now()) - f.t < FOCUS_DAYS * DAY && TT.skillById[f.id]).sort((a, b) => (b.miss || 1) - (a.miss || 1) || a.u - b.u);
+  /* results = [{ skillId, ok, answered }]; returns { focus: [ids], later: [ids], right, wrong } */
+  E.applyTest = function (prog, child, testId, results, sid, now) {
+    now = now || Date.now();
+    const year = TT.childYear(child, now), by = {}, out = { focus: [], later: [], right: 0, wrong: 0 };
+    if (testId === 'ttc') return out; // the times tables check feeds the times tables trainer instead
+    for (const x of results) {
+      const sk = TT.skillById[x.skillId];
+      if (!sk || !x.answered) continue;
+      const g = (by[sk.id] = by[sk.id] || { sk, ok: 0, miss: 0 });
+      if (x.ok) { g.ok++; out.right++; } else { g.miss++; out.wrong++; }
+    }
+    prog.focus = prog.focus || [];
+    for (const { sk, ok, miss } of Object.values(by)) {
+      const strand = E.strandOf(sk), f = strand && E.frontier(prog, strand), idx = strand ? strand.skills.findIndex((s) => s.id === sk.id) : 0;
+      // within reach: up to a year ahead, or already met, or no more than three skills past where the child is working
+      const reach = sk.y <= year || !!prog.sk[sk.id] || !f || (idx <= f.idx + 3 && sk.y <= year + 1);
+      const rec = prog.sk[sk.id], timed = !!E.FLUENT[sk.id];
+      if (reach && !timed && !sk.check) { for (let i = 0; i < ok; i++) E.record(prog, sk.id, 1, sid, now, 'test'); if (rec) for (let i = 0; i < miss; i++) E.record(prog, sk.id, 0, sid, now, 'test'); }
+      if (!miss) continue;
+      if (!reach) { out.later.push(sk.id); continue; }
+      if (sk.passages) continue; // passages come round every couple of days anyway
+      out.focus.push(sk.id);
+      const old = prog.focus.find((e) => e.id === sk.id), entry = { id: sk.id, t: now, u: now, ok: 0, miss, from: testId };
+      if (old) { delete old.x; Object.assign(old, entry); } else prog.focus.push(entry);
+    }
+    if (prog.focus.length > 80) prog.focus = prog.focus.slice(-80);
+    return out;
+  };
+  function focusAnswer(prog, item, score, now) {
+    const f = (prog.focus || []).find((e) => e.id === item.skillId && !e.x);
+    if (!f || !(item.mode === 'focus' || item.mode === 'again')) return;
+    f.u = now;
+    if (score >= 1) { f.ok = (f.ok || 0) + 1; if (f.ok >= FOCUS_NEED) f.x = now; } else if (score === 0) f.ok = 0;
+  }
+
   /* answer an item; score 1 first try, 0.5 after hint, 0 wrong */
   E.answer = function (prog, item, score, sid, now, ms, allow) {
     const ev = answer1(prog, item, score, sid, now, ms, allow);
     E.seen(prog, item);
+    focusAnswer(prog, item, score, now || Date.now());
     if (item.q && item.q.passage) prog.lp = Math.max(prog.lp || 0, now || Date.now());
     return ev;
   };
@@ -1379,6 +1434,7 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
     out.snap = uni(a.snap, b.snap);
     if (a.wa || b.wa) { out.wa = uni(a.wa, b.wa); if (out.wa.length > 3000) out.wa = out.wa.slice(-3000); }
     if (a.les || b.les) { out.les = {}; for (const k of new Set(Object.keys(a.les || {}).concat(Object.keys(b.les || {})))) out.les[k] = Math.max((a.les || {})[k] || 0, (b.les || {})[k] || 0); }
+    if (a.focus || b.focus) out.focus = uni(a.focus, b.focus);
     if (a.lp || b.lp) out.lp = Math.max(a.lp || 0, b.lp || 0);
     out.ck = {};
     for (const k of new Set(Object.keys(a.ck || {}).concat(Object.keys(b.ck || {})))) out.ck[k] = Math.max((a.ck || {})[k] || 0, (b.ck || {})[k] || 0);
@@ -5366,15 +5422,15 @@ nvr.matrix5 :: See how the first shape changes into the second. | Did it turn, f
   const TT = G.TT, Q = TT.Q, E = TT.engine;
 
   const pool = (subjects, yMin, yMax, exclude) => TT.skills.filter((s) => subjects.includes(s.subj) && s.y >= yMin && s.y <= yMax && !(exclude || []).some((x) => s.id.startsWith(x)));
-  const genFrom = (r, skills, n, ctx, sec) => {
+  const genFrom = (r, skills, n, ctx, sec, prog) => {
     const out = [];
     let g = 0;
-    const used = new Map(), seen = new Set(), maxPer = Math.max(2, Math.ceil(n / Math.max(1, skills.length)) + 1);
+    const used = new Map(), seen = new Set(), usedSig = new Set(), maxPer = Math.max(2, Math.ceil(n / Math.max(1, skills.length)) + 1);
     while (out.length < n && g++ < n * 10) {
       const s = r.pick(skills);
       if ((used.get(s.id) || 0) >= maxPer) continue;
-      const q = E.gen(s, r, Object.assign({ typing: false }, ctx));
-      if (!q || Array.isArray(q)) continue;
+      const q = E.fresh(s, r, Object.assign({ typing: false }, ctx), prog, usedSig);
+      if (!q || Array.isArray(q) || q._rep) continue;
       if (q.type === 'tiles' || q.type === 'order') continue;
       const sig = [q.prompt, q.ph, q.big, q.sub, q.vis, q.options && q.options.map((o) => o.t).join(',')].join('|');
       if (seen.has(sig)) continue;
@@ -5384,9 +5440,11 @@ nvr.matrix5 :: See how the first shape changes into the second. | Did it turn, f
     }
     return out;
   };
-  const passageItems = (r, years, k, sec) => {
-    const ps = years.flatMap((y) => TT.passagesFor(y));
-    const p = r.pick(ps);
+  // prefer a passage the child has not read lately
+  const passageItems = (r, years, k, sec, prog) => {
+    const ps = [...new Set(years)].flatMap((y) => TT.passagesFor(y)), sig = (p) => E.sig('r.p.y' + p.y, { passage: p });
+    const seen = new Set(((prog && [1, 2, 3, 4, 5, 6].flatMap((y) => ((prog.sk['r.p.y' + y] || {}).q) || [])) || []));
+    const fresh = ps.filter((p) => !seen.has(sig(p))), p = r.pick(fresh.length ? fresh : ps);
     return TT.passageQs(r, p, k).map((q) => ({ skillId: 'r.p.y' + p.y, q, sec }));
   };
 
@@ -5400,16 +5458,16 @@ nvr.matrix5 :: See how the first shape changes into the second. | Did it turn, f
   };
 
   const T = (TT.TESTS = [
-    { id: 'eight.maths', group: '8+ practice', name: '8+ Maths paper', desc: '20 questions, 25 minutes. You can go back and change answers.', flag: 'eightPlus', minY: 2, maxY: 4, minutes: 25, style: 'paper', build: (r) => genFrom(r, pool(['maths'], 2, 4), 20, { year: 3 }, 'Maths') },
-    { id: 'eight.english', group: '8+ practice', name: '8+ English paper', desc: 'A reading passage and spelling, punctuation and grammar. 25 minutes.', flag: 'eightPlus', minY: 2, maxY: 4, minutes: 25, style: 'paper', build: (r) => passageItems(r, [3, 4], 5, 'Reading').concat(genFrom(r, pool(['grammar', 'spelling'], 2, 4).concat(pool(['reading'], 3, 4, ['r.p'])), 12, { year: 3, noAudio: true }, 'Spelling, punctuation and grammar')) },
-    { id: 'eight.reasoning', group: '8+ practice', name: '8+ Reasoning paper', desc: '15 verbal and non-verbal reasoning questions, 15 minutes.', flag: 'eightPlus', minY: 2, maxY: 4, minutes: 15, style: 'paper', build: (r) => genFrom(r, pool(['reasoning'], 2, 4), 15, { year: 3 }, 'Reasoning') },
+    { id: 'eight.maths', group: '8+ practice', name: '8+ Maths paper', desc: '20 questions, 25 minutes. You can go back and change answers.', flag: 'eightPlus', minY: 2, maxY: 4, minutes: 25, style: 'paper', build: (r, ctx) => genFrom(r, pool(['maths'], 2, 4), 20, { year: 3 }, 'Maths', ctx.prog) },
+    { id: 'eight.english', group: '8+ practice', name: '8+ English paper', desc: 'A reading passage and spelling, punctuation and grammar. 25 minutes.', flag: 'eightPlus', minY: 2, maxY: 4, minutes: 25, style: 'paper', build: (r, ctx) => passageItems(r, [3, 4], 5, 'Reading', ctx.prog).concat(genFrom(r, pool(['grammar', 'spelling'], 2, 4).concat(pool(['reading'], 3, 4, ['r.p'])), 12, { year: 3, noAudio: true }, 'Spelling, punctuation and grammar', ctx.prog)) },
+    { id: 'eight.reasoning', group: '8+ practice', name: '8+ Reasoning paper', desc: '15 verbal and non-verbal reasoning questions, 15 minutes.', flag: 'eightPlus', minY: 2, maxY: 4, minutes: 15, style: 'paper', build: (r, ctx) => genFrom(r, pool(['reasoning'], 2, 4), 15, { year: 3 }, 'Reasoning', ctx.prog) },
     { id: 'eight.writing', group: '8+ practice', name: '8+ Writing task', desc: 'Write on paper for 20 minutes, then a grown-up marks it with a checklist.', flag: 'eightPlus', minY: 2, maxY: 4, minutes: 20, style: 'writing', level: 8 },
-    { id: 'ttc', group: 'Checks', name: 'Times tables check', desc: '25 questions, 6 seconds each, like the Year 4 multiplication check.', minY: 3, maxY: 6, minutes: 3, style: 'timed', perQ: 6, build: (r) => { const seen = new Set(), out = []; while (out.length < 25) { const a = r.int(2, 12), b = r.int(2, 12); if (seen.has(a + 'x' + b)) continue; seen.add(a + 'x' + b); out.push({ skillId: 'm.md.all', q: Q.num({ prompt: `${a} × ${b} = □`, big: `${a} × ${b} = □`, answer: a * b }), sec: 'Times tables' }); } return out; } },
-    { id: 'phonics', group: 'Checks', name: 'Phonics check practice', desc: '40 words to read aloud to a grown-up: real words and alien words. The grown-up marks each one.', flag: 'phonicsCheck', minY: 0, maxY: 2, minutes: 10, style: 'parent', build: (r) => { const real = r.sample(TT.PHONICS_CHECK.real, 20), alien = r.sample(TT.PHONICS_CHECK.alien, 20); const sec1 = r.shuffle(real.slice(0, 10).map((w) => [w, 0]).concat(alien.slice(0, 10).map((w) => [w, 1]))); const sec2 = r.shuffle(real.slice(10).map((w) => [w, 0]).concat(alien.slice(10).map((w) => [w, 1]))); return sec1.concat(sec2).map(([w, a], i) => ({ skillId: 'ph.check', q: Q.read({ prompt: a ? 'Read this alien word to your grown-up.' : 'Read this word to your grown-up.', word: w, big: w, bigCls: 'readword' + (a ? ' alien' : ''), alien: !!a }), sec: i < 20 ? 'Section 1' : 'Section 2' })); } },
-    { id: 'eleven.gl.maths', group: '11+ grammar school style', name: 'Maths (paper style)', desc: '25 multiple-choice and written questions, 30 minutes. You can go back.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 30, style: 'paper', build: (r, ctx) => genFrom(r, pool(['maths'], Math.min(ctx.year, 5) - 1, 6), 25, { year: 5 }, 'Maths') },
-    { id: 'eleven.gl.english', group: '11+ grammar school style', name: 'English (paper style)', desc: 'Comprehension, vocabulary, spelling and grammar. 30 minutes.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 30, style: 'paper', build: (r, ctx) => passageItems(r, [Math.min(ctx.year + 1, 5), Math.min(ctx.year + 1, 6)], 6, 'Reading').concat(genFrom(r, pool(['grammar', 'spelling'], 3, 6).concat(pool(['reading'], 4, 6, ['r.p'])), 14, { year: 5, noAudio: true }, 'Vocabulary, spelling and grammar')) },
-    { id: 'eleven.gl.vr', group: '11+ grammar school style', name: 'Verbal reasoning (paper style)', desc: '25 questions, 20 minutes.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 20, style: 'paper', build: (r) => genFrom(r, TT.skills.filter((s) => s.subj === 'reasoning' && !TT.NVR_STRANDS.includes(s.strand) && s.y >= 3), 25, { year: 5 }, 'Verbal reasoning') },
-    { id: 'eleven.gl.nvr', group: '11+ grammar school style', name: 'Non-verbal reasoning (paper style)', desc: '20 questions, 15 minutes.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 15, style: 'paper', build: (r) => genFrom(r, TT.skills.filter((s) => TT.NVR_STRANDS.includes(s.strand)), 20, { year: 5 }, 'Non-verbal reasoning') },
+    { id: 'ttc', group: 'Checks', name: 'Times tables check', desc: '25 questions, 6 seconds each, like the Year 4 multiplication check.', minY: 3, maxY: 6, minutes: 3, style: 'timed', perQ: 6, build: (r, ctx) => { const seen = new Set(), out = []; while (out.length < 25) { const a = r.int(2, 12), b = r.int(2, 12); if (seen.has(a + 'x' + b)) continue; seen.add(a + 'x' + b); out.push({ skillId: 'm.md.all', q: Q.num({ prompt: `${a} × ${b} = □`, big: `${a} × ${b} = □`, answer: a * b }), sec: 'Times tables' }); } return out; } },
+    { id: 'phonics', group: 'Checks', name: 'Phonics check practice', desc: '40 words to read aloud to a grown-up: real words and alien words. The grown-up marks each one.', flag: 'phonicsCheck', minY: 0, maxY: 2, minutes: 10, style: 'parent', build: (r, ctx) => { const real = r.sample(TT.PHONICS_CHECK.real, 20), alien = r.sample(TT.PHONICS_CHECK.alien, 20); const sec1 = r.shuffle(real.slice(0, 10).map((w) => [w, 0]).concat(alien.slice(0, 10).map((w) => [w, 1]))); const sec2 = r.shuffle(real.slice(10).map((w) => [w, 0]).concat(alien.slice(10).map((w) => [w, 1]))); return sec1.concat(sec2).map(([w, a], i) => ({ skillId: 'ph.check', q: Q.read({ prompt: a ? 'Read this alien word to your grown-up.' : 'Read this word to your grown-up.', word: w, big: w, bigCls: 'readword' + (a ? ' alien' : ''), alien: !!a }), sec: i < 20 ? 'Section 1' : 'Section 2' })); } },
+    { id: 'eleven.gl.maths', group: '11+ grammar school style', name: 'Maths (paper style)', desc: '25 multiple-choice and written questions, 30 minutes. You can go back.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 30, style: 'paper', build: (r, ctx) => genFrom(r, pool(['maths'], Math.min(ctx.year, 5) - 1, 6), 25, { year: 5 }, 'Maths', ctx.prog) },
+    { id: 'eleven.gl.english', group: '11+ grammar school style', name: 'English (paper style)', desc: 'Comprehension, vocabulary, spelling and grammar. 30 minutes.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 30, style: 'paper', build: (r, ctx) => passageItems(r, [Math.min(ctx.year + 1, 5), Math.min(ctx.year + 1, 6)], 6, 'Reading', ctx.prog).concat(genFrom(r, pool(['grammar', 'spelling'], 3, 6).concat(pool(['reading'], 4, 6, ['r.p'])), 14, { year: 5, noAudio: true }, 'Vocabulary, spelling and grammar', ctx.prog)) },
+    { id: 'eleven.gl.vr', group: '11+ grammar school style', name: 'Verbal reasoning (paper style)', desc: '25 questions, 20 minutes.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 20, style: 'paper', build: (r, ctx) => genFrom(r, TT.skills.filter((s) => s.subj === 'reasoning' && !TT.NVR_STRANDS.includes(s.strand) && s.y >= 3), 25, { year: 5 }, 'Verbal reasoning', ctx.prog) },
+    { id: 'eleven.gl.nvr', group: '11+ grammar school style', name: 'Non-verbal reasoning (paper style)', desc: '20 questions, 15 minutes.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 15, style: 'paper', build: (r, ctx) => genFrom(r, TT.skills.filter((s) => TT.NVR_STRANDS.includes(s.strand)), 20, { year: 5 }, 'Non-verbal reasoning', ctx.prog) },
     { id: 'eleven.iseb', group: '11+ independent school style', name: 'On-screen adaptive test', desc: 'Like the ISEB Pre-Test: maths, English and reasoning, multiple choice. It gets harder when you get it right, and there is no going back. 40 minutes.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 40, style: 'adaptive', sections: [['Maths', ['maths'], 12], ['English', ['grammar', 'spelling', 'reading'], 12], ['Verbal reasoning', ['reasoning:vr'], 8], ['Non-verbal reasoning', ['reasoning:nvr'], 8]] },
     { id: 'eleven.writing', group: '11+ grammar school style', name: 'Creative writing task', desc: 'Write on paper for 30 minutes, then a grown-up marks it with a checklist.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 30, style: 'writing', level: 11 },
   ]);
@@ -5421,15 +5479,15 @@ nvr.matrix5 :: See how the first shape changes into the second. | Did it turn, f
   };
 
   /* adaptive picker: next question at a difficulty level (year) */
-  TT.adaptiveNext = function (r, test, secIdx, level) {
+  TT.adaptiveNext = function (r, test, secIdx, level, prog, used) {
     const [name, subs] = test.sections[secIdx];
     const skills = TT.skills.filter((s) => subs.some((x) => (x === 'reasoning:vr' ? s.subj === 'reasoning' && !TT.NVR_STRANDS.includes(s.strand) : x === 'reasoning:nvr' ? TT.NVR_STRANDS.includes(s.strand) : s.subj === x)) && !s.id.startsWith('r.p'));
     let near = skills.filter((s) => s.y === level);
     for (let d = 1; !near.length && d < 6; d++) near = skills.filter((s) => Math.abs(s.y - level) <= d);
     for (let g = 0; g < 20; g++) {
       const s = r.pick(near);
-      const q = E.gen(s, r, { year: level, noAudio: true, typing: false });
-      if (!q || Array.isArray(q) || q.type !== 'choice') continue;
+      const q = E.fresh(s, r, { year: level, noAudio: true, typing: false }, prog, used || new Set());
+      if (!q || Array.isArray(q) || q.type !== 'choice' || (q._rep && g < 15)) continue;
       return { skillId: s.id, q, sec: name, lvl: level };
     }
     return null;
@@ -6547,9 +6605,9 @@ nvr.matrix5 :: See how the first shape changes into the second. | Did it turn, f
     if (t.style === 'writing') { const list = TT.WRITING[t.level]; UI.writing = { test: t, prompt: r.pick(list), start: now() }; return go('writing'); }
     let items = [];
     if (t.style === 'adaptive') items = [];
-    else items = t.build(r, { year: y });
-    UI.ses = { id: TT.uid(), kind: 'test', def: t, items, i: 0, ans: [], start: now(), st: {}, r, lvl: Math.max(3, Math.min(6, y)), sec: 0, secN: 0, levels: [] };
-    if (t.style === 'adaptive') { const first = TT.adaptiveNext(r, t, 0, UI.ses.lvl); UI.ses.items.push(first); UI.ses.total = t.sections.reduce((a, s) => a + s[2], 0); }
+    else items = t.build(r, { year: y, prog: prog(), child: c });
+    UI.ses = { id: TT.uid(), kind: 'test', def: t, items, i: 0, ans: [], start: now(), st: {}, r, lvl: Math.max(3, Math.min(6, y)), sec: 0, secN: 0, levels: [], used: new Set() };
+    if (t.style === 'adaptive') { const first = TT.adaptiveNext(r, t, 0, UI.ses.lvl, prog(), UI.ses.used); UI.ses.items.push(first); UI.ses.total = t.sections.reduce((a, s) => a + s[2], 0); }
     UI.ses.deadline = now() + t.minutes * 60000;
     UI.ses.timer = setInterval(testTick, 1000);
     if (t.style === 'timed') UI.ses.qDeadline = now() + t.perQ * 1000;
@@ -6595,7 +6653,7 @@ nvr.matrix5 :: See how the first shape changes into the second. | Did it turn, f
       s.secN++;
       if (s.secN >= t.sections[s.sec][2]) { s.sec++; s.secN = 0; }
       if (s.sec >= t.sections.length) return finishTest();
-      const nx = TT.adaptiveNext(s.r, t, s.sec, s.lvl);
+      const nx = TT.adaptiveNext(s.r, t, s.sec, s.lvl, prog(), s.used);
       if (!nx) return finishTest();
       s.items.push(nx);
     }
@@ -6623,15 +6681,21 @@ nvr.matrix5 :: See how the first shape changes into the second. | Did it turn, f
     });
     const max = t.style === 'adaptive' ? s.items.length : s.items.length;
     const res = { id: s.id, test: t.id, t: s.start, u: now(), secs: Math.round((now() - s.start) / 1000), score, max, by, st: Math.ceil(score / 2), lvl: s.levels.length ? Math.round((10 * s.levels.reduce((a, b) => a + b, 0)) / s.levels.length) / 10 : undefined };
-    pr.tests.push(res); St.saveProg(c.id); St.flush();
-    UI.result = { res, review, def: t };
+    pr.tests.push(res);
+    // what was missed comes back in practice; nothing asked here is asked again soon
+    const answered = (j) => s.ans[j] != null && s.ans[j] !== '' && !(Array.isArray(s.ans[j]) && !s.ans[j].length);
+    const next = E.applyTest(pr, c, t.id, s.items.map((it, j) => ({ skillId: it.skillId, ok: review[j].ok, answered: answered(j) })), s.id, now());
+    s.items.forEach((it, j) => { if (answered(j)) E.seen(pr, it); });
+    St.saveProg(c.id); St.flush();
+    UI.result = { res, review, def: t, next };
     go('testdone');
     if (pct(score, max) >= 80) confetti();
   }
   VIEWS.testdone = () => {
-    const { res, review, def } = UI.result;
+    const { res, review, def, next } = UI.result, nf = ((next && next.focus) || []).map((id) => TT.skillById[id].title), blank = review.filter((x) => x.given === '—').length;
     return `${top('', 'Test finished')}<div class="wrap"><div class="done">${TT.S.pip('happy')}<h1>${res.score} out of ${res.max}</h1><p class="muted">${pct(res.score, res.max)}% · ${minutes(res.secs * 1000)} minute${minutes(res.secs * 1000) === 1 ? '' : 's'}${res.lvl ? ` · average level reached: Year ${res.lvl}` : ''}</p></div>
       <div class="panel"><h3>By section</h3><ul class="list">${Object.entries(res.by).map(([k, v]) => `<li><b>${esc(k)}</b>: ${v[0]} / ${v[1]}</li>`).join('')}</ul></div>
+      ${nf.length ? `<div class="panel"><h3>What happens next</h3><p>These will come up in your next few practices until you've got them:</p><ul class="list">${nf.slice(0, 8).map((x) => `<li>🎯 ${esc(x)}</li>`).join('')}${nf.length > 8 ? `<li class="muted">and ${nf.length - 8} more</li>` : ''}</ul>${blank ? `<p class="small muted">${blank} question${blank > 1 ? 's were' : ' was'} left blank. ${blank > 1 ? 'They are' : 'It is'} not counted here.</p>` : ''}</div>` : ''}
       <div class="panel"><h3>Check your answers</h3><ul class="review">${review.map((x, j) => `<li><span class="${x.ok ? 'ok' : 'no'}">${x.ok ? '✓' : '✗'}</span> <b>${j + 1}.</b> ${esc(x.p)} ${x.big ? `<i>${esc(x.big)}</i>` : ''}<br><span class="muted">${def.style === 'parent' ? (x.ok ? 'Read correctly' : 'Not yet') : x.pic ? (x.ok ? 'Correct' : 'Picture answer: try this type again in practice') : `Your answer: ${esc(x.given)}${x.ok ? '' : ` · Correct answer: <b>${esc(x.right)}</b>`}`}</span>${x.work ? stepList(x.work, 'work small') : ''}</li>`).join('')}</ul></div>
       <div class="actions"><button class="btn primary big" style="max-width:420px" data-a="tests">Back to tests</button></div></div>`;
   };
@@ -6677,6 +6741,8 @@ nvr.matrix5 :: See how the first shape changes into the second. | Did it turn, f
     if (!c) return '';
     const pr = St.prog(c.id), y = TT.childYear(c), week = pr.sessions.filter((s) => now() - s.t < 7 * 864e5);
     const q = week.reduce((a, s) => a + (s.n || 0), 0), cr = week.reduce((a, s) => a + (s.c || 0), 0), mins = week.reduce((a, s) => a + Math.min(s.ms || 0, 3600000), 0);
+    const fl = E.focusList(pr), fdone = (pr.focus || []).filter((f) => f.x && now() - f.x < 30 * 864e5 && TT.skillById[f.id]);
+    const focusHtml = fl.length || fdone.length ? `<div class="panel"><h3>From practice tests</h3><p class="small muted">Anything missed in a test comes back in everyday practice, a few questions at a time, until it is right first time ${E.FOCUS_NEED === 2 ? 'twice in a row' : E.FOCUS_NEED + ' times in a row'}.</p>${fl.length ? `<ul class="list">${fl.slice(0, 12).map((f) => { const s = TT.skillById[f.id]; return `<li>🎯 <b>${esc(s.title)}</b> <span class="muted">· ${TT.subjectById[s.subj].short} · ${f.ok || 0} of ${E.FOCUS_NEED} right · ${esc((TT.testById[f.from] || {}).name || 'test')}, ${fmtDate(f.t)}</span></li>`; }).join('')}${fl.length > 12 ? `<li class="muted">and ${fl.length - 12} more</li>` : ''}</ul>` : ''}${fdone.length ? `<p class="small">✓ Put right in the last month: ${fdone.slice(-8).map((f) => esc(TT.skillById[f.id].title)).join('; ')}.</p>` : ''}</div>` : '';
     const strug = E.struggling(pr), ups = E.recentMastered(pr, 14);
     const subs = E.enabledSubjects(c);
     const rep = E.report(pr, c, 7), rep14 = E.report(pr, c, 14);
@@ -6714,6 +6780,7 @@ nvr.matrix5 :: See how the first shape changes into the second. | Did it turn, f
       </div>` : ''}
       <div class="panel"><h3>Recently levelled up</h3>${ups.length ? `<ul class="list">${ups.slice(0, 10).map((x) => `<li>⭐ ${esc(x.s.title)} <span class="muted">· ${fmtDate(x.m)}</span></li>`).join('')}</ul>` : '<p class="muted">Nothing yet in the last two weeks.</p>'}</div>
       <div class="panel"><h3>Subjects</h3><p class="small muted legend"><span class="dot m"></span> mastered <span class="dot p"></span> known from the level check <span class="dot l"></span> learning <span class="dot s"></span> finding it hard <span class="dot"></span> not started. "Mark as known" skips a skill; "Practise again" brings it back.</p>${subjHtml}</div>
+      ${focusHtml}
       <div class="panel"><h3>Practice tests and writing</h3>${tests.length ? `<ul class="list">${tests.map((t) => `<li><b>${esc((TT.testById[t.test] || {}).name || t.test)}</b>: ${t.score}/${t.max} (${pct(t.score, t.max)}%) <span class="muted">· ${fmtDate(t.t)}${t.lvl ? ` · level ${t.lvl}` : ''}</span></li>`).join('')}</ul>` : '<p class="muted">No tests yet.</p>'}
       ${pr.writing.length ? `<h4>Writing notes</h4><ul class="list">${pr.writing.slice(-5).reverse().map((w) => `<li>${w.score}/${w.of} · ${fmtDate(w.t)}${w.note ? ` · <i>${esc(w.note)}</i>` : ''}</li>`).join('')}</ul>` : ''}</div>`;
   }

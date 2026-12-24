@@ -311,9 +311,21 @@
       }
       left = n - items.length;
     }
+    // 1c. skills missed in a practice test come back, a few each time
+    const fromTest = [];
+    if (!items.some((x) => x.mode === 'place')) {
+      for (const f of E.focusList(prog, now)) {
+        if (fromTest.length >= Math.min(FOCUS_PER, Math.ceil(left / 4))) break;
+        const s = TT.skillById[f.id];
+        if (!subjects.includes(s.subj) || now - f.u < 3600000 && f.ok) continue;
+        const q = E.fresh(s, r, ctx, prog, used);
+        if (q && !Array.isArray(q) && !q._rep) fromTest.push({ skillId: s.id, q, mode: 'focus', subj: s.subj });
+      }
+      left -= fromTest.length;
+    }
     // 2. reviews that are due
     const due = [];
-    for (const subj of subjects) for (const s of TT.skills) if (s.subj === subj) { const rec = prog.sk[s.id]; if (E.isM(rec) && rec.due <= now) due.push({ s, d: rec.due }); }
+    for (const subj of subjects) for (const s of TT.skills) if (s.subj === subj) { const rec = prog.sk[s.id]; if (E.isM(rec) && rec.due <= now && !fromTest.some((x) => x.skillId === s.id)) due.push({ s, d: rec.due }); }
     due.sort((a, b) => a.d - b.d);
     const nRev = Math.min(due.length, Math.round(left * (opts.reviewShare || 0.22)));
     const reviews = [];
@@ -379,6 +391,7 @@
     if (passage.length) lb.splice(Math.ceil(lb.length / 2), 0, passage);
     let li = 0;
     rb.forEach((b) => { const at = Math.min(lb.length, li + 1 + Math.floor(r.f() * 3)); lb.splice(at, 0, b); li = at + 1; });
+    fromTest.forEach((x, i) => lb.splice(Math.min(lb.length, 1 + i * 3), 0, [x]));
     for (const b of lb) blocks.push(...b);
     const all = items.concat(blocks);
     // trim to n but never cut a group in half
@@ -387,10 +400,52 @@
     return { items: out, year };
   };
 
+  /* ---------- practice tests steer practice ----------
+     prog.focus = [{ id: skill, t, u, ok, miss, from, x }]: skills missed in a test. Each comes back in later practice
+     until it is right first time twice in a row (then x is set, and the entry is kept so sync can't revive it). */
+  const FOCUS_NEED = 2, FOCUS_PER = 4, FOCUS_DAYS = 45;
+  E.FOCUS_NEED = FOCUS_NEED;
+  E.focusList = (prog, now) => (prog.focus || []).filter((f) => !f.x && (now || Date.now()) - f.t < FOCUS_DAYS * DAY && TT.skillById[f.id]).sort((a, b) => (b.miss || 1) - (a.miss || 1) || a.u - b.u);
+  /* results = [{ skillId, ok, answered }]; returns { focus: [ids], later: [ids], right, wrong } */
+  E.applyTest = function (prog, child, testId, results, sid, now) {
+    now = now || Date.now();
+    const year = TT.childYear(child, now), by = {}, out = { focus: [], later: [], right: 0, wrong: 0 };
+    if (testId === 'ttc') return out; // the times tables check feeds the times tables trainer instead
+    for (const x of results) {
+      const sk = TT.skillById[x.skillId];
+      if (!sk || !x.answered) continue;
+      const g = (by[sk.id] = by[sk.id] || { sk, ok: 0, miss: 0 });
+      if (x.ok) { g.ok++; out.right++; } else { g.miss++; out.wrong++; }
+    }
+    prog.focus = prog.focus || [];
+    for (const { sk, ok, miss } of Object.values(by)) {
+      const strand = E.strandOf(sk), f = strand && E.frontier(prog, strand), idx = strand ? strand.skills.findIndex((s) => s.id === sk.id) : 0;
+      // within reach: up to a year ahead, or already met, or no more than three skills past where the child is working
+      const reach = sk.y <= year || !!prog.sk[sk.id] || !f || (idx <= f.idx + 3 && sk.y <= year + 1);
+      const rec = prog.sk[sk.id], timed = !!E.FLUENT[sk.id];
+      if (reach && !timed && !sk.check) { for (let i = 0; i < ok; i++) E.record(prog, sk.id, 1, sid, now, 'test'); if (rec) for (let i = 0; i < miss; i++) E.record(prog, sk.id, 0, sid, now, 'test'); }
+      if (!miss) continue;
+      if (!reach) { out.later.push(sk.id); continue; }
+      if (sk.passages) continue; // passages come round every couple of days anyway
+      out.focus.push(sk.id);
+      const old = prog.focus.find((e) => e.id === sk.id), entry = { id: sk.id, t: now, u: now, ok: 0, miss, from: testId };
+      if (old) { delete old.x; Object.assign(old, entry); } else prog.focus.push(entry);
+    }
+    if (prog.focus.length > 80) prog.focus = prog.focus.slice(-80);
+    return out;
+  };
+  function focusAnswer(prog, item, score, now) {
+    const f = (prog.focus || []).find((e) => e.id === item.skillId && !e.x);
+    if (!f || !(item.mode === 'focus' || item.mode === 'again')) return;
+    f.u = now;
+    if (score >= 1) { f.ok = (f.ok || 0) + 1; if (f.ok >= FOCUS_NEED) f.x = now; } else if (score === 0) f.ok = 0;
+  }
+
   /* answer an item; score 1 first try, 0.5 after hint, 0 wrong */
   E.answer = function (prog, item, score, sid, now, ms, allow) {
     const ev = answer1(prog, item, score, sid, now, ms, allow);
     E.seen(prog, item);
+    focusAnswer(prog, item, score, now || Date.now());
     if (item.q && item.q.passage) prog.lp = Math.max(prog.lp || 0, now || Date.now());
     return ev;
   };
@@ -605,6 +660,7 @@
     out.snap = uni(a.snap, b.snap);
     if (a.wa || b.wa) { out.wa = uni(a.wa, b.wa); if (out.wa.length > 3000) out.wa = out.wa.slice(-3000); }
     if (a.les || b.les) { out.les = {}; for (const k of new Set(Object.keys(a.les || {}).concat(Object.keys(b.les || {})))) out.les[k] = Math.max((a.les || {})[k] || 0, (b.les || {})[k] || 0); }
+    if (a.focus || b.focus) out.focus = uni(a.focus, b.focus);
     if (a.lp || b.lp) out.lp = Math.max(a.lp || 0, b.lp || 0);
     out.ck = {};
     for (const k of new Set(Object.keys(a.ck || {}).concat(Object.keys(b.ck || {})))) out.ck[k] = Math.max((a.ck || {})[k] || 0, (b.ck || {})[k] || 0);

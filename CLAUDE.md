@@ -16,6 +16,7 @@ This repository is the live site for a family's home tutoring app, served by Git
   - `levels.js` checks children settle at their real level and one wobble only steps back one skill.
   - `sync.js` tests the merge logic; `cloud.js` runs the real store code against a stand-in Firestore (save, retry, delete, restore).
   - `teach.js` checks the lessons and worked solutions.
+  - `tests.js` checks the practice papers and what happens after them.
   - `weekly.js` tests the weekly school spelling lists.
   - `ui.js`, `ui-weekly.js`, `ui-teach.js` and `ui-close.js` are Playwright walk-throughs. They need a local build served at http://localhost:8123, for example `OUT=/tmp/b node build.js && (cd /tmp/b && python3 -m http.server 8123)`.
 
@@ -34,6 +35,11 @@ Skills are registered with `TT.skill({id, subj, strand, y, title, gen})` in the 
 - `working.js`: step-by-step working built from a question's own numbers (`TT.working(id, q)`). `test/teach.js` checks every sum in it and that it ends on the right answer. If you change a question's wording in maths.js, run that test.
 - A lesson shows the first time a skill comes up (`prog.les`). "Show me how" during a question makes it count as helped (0.5). After a mistake the working or lesson is shown and one more question of that kind is added (`E.another`).
 
+## Practice tests steer practice
+- `E.applyTest` runs when a test finishes. Answers count towards each skill, and skills that were missed go on `prog.focus`; blank answers and skills well beyond the child's level don't.
+- `E.buildSession` adds up to 4 of them per practice (mode `focus`, shown as "From your test") until each is right first time twice in a row. A finished entry keeps `x` set so that syncing can't bring it back.
+- `test/tests.js` builds every paper and checks all this.
+
 ## No repeats
 `E.fresh` picks a question the child hasn't had this session or lately (`rec.q` holds recent fingerprints per skill, `E.sig` makes them). Use it, not `E.gen`, anywhere a child is shown practice questions.
 
@@ -48,7 +54,7 @@ Skills are registered with `TT.skill({id, subj, strand, y, title, gen})` in the 
 ```
 cd source
 FIREBASE_JSON="$(cat firebase.json)" OUT=.. node build.js
-node test/gen.js && node test/levels.js && node test/sync.js && node test/cloud.js && node test/weekly.js && node test/teach.js
+node test/gen.js && node test/levels.js && node test/sync.js && node test/cloud.js && node test/weekly.js && node test/teach.js && node test/tests.js
 cd .. && git add -A && git commit -m "..." && git push origin main
 ```
 Pages republishes within a minute or two. Families' progress lives in Firestore and in each device's localStorage (`tutor.v1`), not in this repo, so deploys never touch it.

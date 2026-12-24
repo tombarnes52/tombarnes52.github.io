@@ -4,15 +4,15 @@
   const TT = G.TT, Q = TT.Q, E = TT.engine;
 
   const pool = (subjects, yMin, yMax, exclude) => TT.skills.filter((s) => subjects.includes(s.subj) && s.y >= yMin && s.y <= yMax && !(exclude || []).some((x) => s.id.startsWith(x)));
-  const genFrom = (r, skills, n, ctx, sec) => {
+  const genFrom = (r, skills, n, ctx, sec, prog) => {
     const out = [];
     let g = 0;
-    const used = new Map(), seen = new Set(), maxPer = Math.max(2, Math.ceil(n / Math.max(1, skills.length)) + 1);
+    const used = new Map(), seen = new Set(), usedSig = new Set(), maxPer = Math.max(2, Math.ceil(n / Math.max(1, skills.length)) + 1);
     while (out.length < n && g++ < n * 10) {
       const s = r.pick(skills);
       if ((used.get(s.id) || 0) >= maxPer) continue;
-      const q = E.gen(s, r, Object.assign({ typing: false }, ctx));
-      if (!q || Array.isArray(q)) continue;
+      const q = E.fresh(s, r, Object.assign({ typing: false }, ctx), prog, usedSig);
+      if (!q || Array.isArray(q) || q._rep) continue;
       if (q.type === 'tiles' || q.type === 'order') continue;
       const sig = [q.prompt, q.ph, q.big, q.sub, q.vis, q.options && q.options.map((o) => o.t).join(',')].join('|');
       if (seen.has(sig)) continue;
@@ -22,9 +22,11 @@
     }
     return out;
   };
-  const passageItems = (r, years, k, sec) => {
-    const ps = years.flatMap((y) => TT.passagesFor(y));
-    const p = r.pick(ps);
+  // prefer a passage the child has not read lately
+  const passageItems = (r, years, k, sec, prog) => {
+    const ps = [...new Set(years)].flatMap((y) => TT.passagesFor(y)), sig = (p) => E.sig('r.p.y' + p.y, { passage: p });
+    const seen = new Set(((prog && [1, 2, 3, 4, 5, 6].flatMap((y) => ((prog.sk['r.p.y' + y] || {}).q) || [])) || []));
+    const fresh = ps.filter((p) => !seen.has(sig(p))), p = r.pick(fresh.length ? fresh : ps);
     return TT.passageQs(r, p, k).map((q) => ({ skillId: 'r.p.y' + p.y, q, sec }));
   };
 
@@ -38,16 +40,16 @@
   };
 
   const T = (TT.TESTS = [
-    { id: 'eight.maths', group: '8+ practice', name: '8+ Maths paper', desc: '20 questions, 25 minutes. You can go back and change answers.', flag: 'eightPlus', minY: 2, maxY: 4, minutes: 25, style: 'paper', build: (r) => genFrom(r, pool(['maths'], 2, 4), 20, { year: 3 }, 'Maths') },
-    { id: 'eight.english', group: '8+ practice', name: '8+ English paper', desc: 'A reading passage and spelling, punctuation and grammar. 25 minutes.', flag: 'eightPlus', minY: 2, maxY: 4, minutes: 25, style: 'paper', build: (r) => passageItems(r, [3, 4], 5, 'Reading').concat(genFrom(r, pool(['grammar', 'spelling'], 2, 4).concat(pool(['reading'], 3, 4, ['r.p'])), 12, { year: 3, noAudio: true }, 'Spelling, punctuation and grammar')) },
-    { id: 'eight.reasoning', group: '8+ practice', name: '8+ Reasoning paper', desc: '15 verbal and non-verbal reasoning questions, 15 minutes.', flag: 'eightPlus', minY: 2, maxY: 4, minutes: 15, style: 'paper', build: (r) => genFrom(r, pool(['reasoning'], 2, 4), 15, { year: 3 }, 'Reasoning') },
+    { id: 'eight.maths', group: '8+ practice', name: '8+ Maths paper', desc: '20 questions, 25 minutes. You can go back and change answers.', flag: 'eightPlus', minY: 2, maxY: 4, minutes: 25, style: 'paper', build: (r, ctx) => genFrom(r, pool(['maths'], 2, 4), 20, { year: 3 }, 'Maths', ctx.prog) },
+    { id: 'eight.english', group: '8+ practice', name: '8+ English paper', desc: 'A reading passage and spelling, punctuation and grammar. 25 minutes.', flag: 'eightPlus', minY: 2, maxY: 4, minutes: 25, style: 'paper', build: (r, ctx) => passageItems(r, [3, 4], 5, 'Reading', ctx.prog).concat(genFrom(r, pool(['grammar', 'spelling'], 2, 4).concat(pool(['reading'], 3, 4, ['r.p'])), 12, { year: 3, noAudio: true }, 'Spelling, punctuation and grammar', ctx.prog)) },
+    { id: 'eight.reasoning', group: '8+ practice', name: '8+ Reasoning paper', desc: '15 verbal and non-verbal reasoning questions, 15 minutes.', flag: 'eightPlus', minY: 2, maxY: 4, minutes: 15, style: 'paper', build: (r, ctx) => genFrom(r, pool(['reasoning'], 2, 4), 15, { year: 3 }, 'Reasoning', ctx.prog) },
     { id: 'eight.writing', group: '8+ practice', name: '8+ Writing task', desc: 'Write on paper for 20 minutes, then a grown-up marks it with a checklist.', flag: 'eightPlus', minY: 2, maxY: 4, minutes: 20, style: 'writing', level: 8 },
-    { id: 'ttc', group: 'Checks', name: 'Times tables check', desc: '25 questions, 6 seconds each, like the Year 4 multiplication check.', minY: 3, maxY: 6, minutes: 3, style: 'timed', perQ: 6, build: (r) => { const seen = new Set(), out = []; while (out.length < 25) { const a = r.int(2, 12), b = r.int(2, 12); if (seen.has(a + 'x' + b)) continue; seen.add(a + 'x' + b); out.push({ skillId: 'm.md.all', q: Q.num({ prompt: `${a} × ${b} = □`, big: `${a} × ${b} = □`, answer: a * b }), sec: 'Times tables' }); } return out; } },
-    { id: 'phonics', group: 'Checks', name: 'Phonics check practice', desc: '40 words to read aloud to a grown-up: real words and alien words. The grown-up marks each one.', flag: 'phonicsCheck', minY: 0, maxY: 2, minutes: 10, style: 'parent', build: (r) => { const real = r.sample(TT.PHONICS_CHECK.real, 20), alien = r.sample(TT.PHONICS_CHECK.alien, 20); const sec1 = r.shuffle(real.slice(0, 10).map((w) => [w, 0]).concat(alien.slice(0, 10).map((w) => [w, 1]))); const sec2 = r.shuffle(real.slice(10).map((w) => [w, 0]).concat(alien.slice(10).map((w) => [w, 1]))); return sec1.concat(sec2).map(([w, a], i) => ({ skillId: 'ph.check', q: Q.read({ prompt: a ? 'Read this alien word to your grown-up.' : 'Read this word to your grown-up.', word: w, big: w, bigCls: 'readword' + (a ? ' alien' : ''), alien: !!a }), sec: i < 20 ? 'Section 1' : 'Section 2' })); } },
-    { id: 'eleven.gl.maths', group: '11+ grammar school style', name: 'Maths (paper style)', desc: '25 multiple-choice and written questions, 30 minutes. You can go back.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 30, style: 'paper', build: (r, ctx) => genFrom(r, pool(['maths'], Math.min(ctx.year, 5) - 1, 6), 25, { year: 5 }, 'Maths') },
-    { id: 'eleven.gl.english', group: '11+ grammar school style', name: 'English (paper style)', desc: 'Comprehension, vocabulary, spelling and grammar. 30 minutes.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 30, style: 'paper', build: (r, ctx) => passageItems(r, [Math.min(ctx.year + 1, 5), Math.min(ctx.year + 1, 6)], 6, 'Reading').concat(genFrom(r, pool(['grammar', 'spelling'], 3, 6).concat(pool(['reading'], 4, 6, ['r.p'])), 14, { year: 5, noAudio: true }, 'Vocabulary, spelling and grammar')) },
-    { id: 'eleven.gl.vr', group: '11+ grammar school style', name: 'Verbal reasoning (paper style)', desc: '25 questions, 20 minutes.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 20, style: 'paper', build: (r) => genFrom(r, TT.skills.filter((s) => s.subj === 'reasoning' && !TT.NVR_STRANDS.includes(s.strand) && s.y >= 3), 25, { year: 5 }, 'Verbal reasoning') },
-    { id: 'eleven.gl.nvr', group: '11+ grammar school style', name: 'Non-verbal reasoning (paper style)', desc: '20 questions, 15 minutes.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 15, style: 'paper', build: (r) => genFrom(r, TT.skills.filter((s) => TT.NVR_STRANDS.includes(s.strand)), 20, { year: 5 }, 'Non-verbal reasoning') },
+    { id: 'ttc', group: 'Checks', name: 'Times tables check', desc: '25 questions, 6 seconds each, like the Year 4 multiplication check.', minY: 3, maxY: 6, minutes: 3, style: 'timed', perQ: 6, build: (r, ctx) => { const seen = new Set(), out = []; while (out.length < 25) { const a = r.int(2, 12), b = r.int(2, 12); if (seen.has(a + 'x' + b)) continue; seen.add(a + 'x' + b); out.push({ skillId: 'm.md.all', q: Q.num({ prompt: `${a} × ${b} = □`, big: `${a} × ${b} = □`, answer: a * b }), sec: 'Times tables' }); } return out; } },
+    { id: 'phonics', group: 'Checks', name: 'Phonics check practice', desc: '40 words to read aloud to a grown-up: real words and alien words. The grown-up marks each one.', flag: 'phonicsCheck', minY: 0, maxY: 2, minutes: 10, style: 'parent', build: (r, ctx) => { const real = r.sample(TT.PHONICS_CHECK.real, 20), alien = r.sample(TT.PHONICS_CHECK.alien, 20); const sec1 = r.shuffle(real.slice(0, 10).map((w) => [w, 0]).concat(alien.slice(0, 10).map((w) => [w, 1]))); const sec2 = r.shuffle(real.slice(10).map((w) => [w, 0]).concat(alien.slice(10).map((w) => [w, 1]))); return sec1.concat(sec2).map(([w, a], i) => ({ skillId: 'ph.check', q: Q.read({ prompt: a ? 'Read this alien word to your grown-up.' : 'Read this word to your grown-up.', word: w, big: w, bigCls: 'readword' + (a ? ' alien' : ''), alien: !!a }), sec: i < 20 ? 'Section 1' : 'Section 2' })); } },
+    { id: 'eleven.gl.maths', group: '11+ grammar school style', name: 'Maths (paper style)', desc: '25 multiple-choice and written questions, 30 minutes. You can go back.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 30, style: 'paper', build: (r, ctx) => genFrom(r, pool(['maths'], Math.min(ctx.year, 5) - 1, 6), 25, { year: 5 }, 'Maths', ctx.prog) },
+    { id: 'eleven.gl.english', group: '11+ grammar school style', name: 'English (paper style)', desc: 'Comprehension, vocabulary, spelling and grammar. 30 minutes.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 30, style: 'paper', build: (r, ctx) => passageItems(r, [Math.min(ctx.year + 1, 5), Math.min(ctx.year + 1, 6)], 6, 'Reading', ctx.prog).concat(genFrom(r, pool(['grammar', 'spelling'], 3, 6).concat(pool(['reading'], 4, 6, ['r.p'])), 14, { year: 5, noAudio: true }, 'Vocabulary, spelling and grammar', ctx.prog)) },
+    { id: 'eleven.gl.vr', group: '11+ grammar school style', name: 'Verbal reasoning (paper style)', desc: '25 questions, 20 minutes.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 20, style: 'paper', build: (r, ctx) => genFrom(r, TT.skills.filter((s) => s.subj === 'reasoning' && !TT.NVR_STRANDS.includes(s.strand) && s.y >= 3), 25, { year: 5 }, 'Verbal reasoning', ctx.prog) },
+    { id: 'eleven.gl.nvr', group: '11+ grammar school style', name: 'Non-verbal reasoning (paper style)', desc: '20 questions, 15 minutes.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 15, style: 'paper', build: (r, ctx) => genFrom(r, TT.skills.filter((s) => TT.NVR_STRANDS.includes(s.strand)), 20, { year: 5 }, 'Non-verbal reasoning', ctx.prog) },
     { id: 'eleven.iseb', group: '11+ independent school style', name: 'On-screen adaptive test', desc: 'Like the ISEB Pre-Test: maths, English and reasoning, multiple choice. It gets harder when you get it right, and there is no going back. 40 minutes.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 40, style: 'adaptive', sections: [['Maths', ['maths'], 12], ['English', ['grammar', 'spelling', 'reading'], 12], ['Verbal reasoning', ['reasoning:vr'], 8], ['Non-verbal reasoning', ['reasoning:nvr'], 8]] },
     { id: 'eleven.writing', group: '11+ grammar school style', name: 'Creative writing task', desc: 'Write on paper for 30 minutes, then a grown-up marks it with a checklist.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 30, style: 'writing', level: 11 },
   ]);
@@ -59,15 +61,15 @@
   };
 
   /* adaptive picker: next question at a difficulty level (year) */
-  TT.adaptiveNext = function (r, test, secIdx, level) {
+  TT.adaptiveNext = function (r, test, secIdx, level, prog, used) {
     const [name, subs] = test.sections[secIdx];
     const skills = TT.skills.filter((s) => subs.some((x) => (x === 'reasoning:vr' ? s.subj === 'reasoning' && !TT.NVR_STRANDS.includes(s.strand) : x === 'reasoning:nvr' ? TT.NVR_STRANDS.includes(s.strand) : s.subj === x)) && !s.id.startsWith('r.p'));
     let near = skills.filter((s) => s.y === level);
     for (let d = 1; !near.length && d < 6; d++) near = skills.filter((s) => Math.abs(s.y - level) <= d);
     for (let g = 0; g < 20; g++) {
       const s = r.pick(near);
-      const q = E.gen(s, r, { year: level, noAudio: true, typing: false });
-      if (!q || Array.isArray(q) || q.type !== 'choice') continue;
+      const q = E.fresh(s, r, { year: level, noAudio: true, typing: false }, prog, used || new Set());
+      if (!q || Array.isArray(q) || q.type !== 'choice' || (q._rep && g < 15)) continue;
       return { skillId: s.id, q, sec: name, lvl: level };
     }
     return null;
