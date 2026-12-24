@@ -17,8 +17,9 @@ This repository is the live site for a family's home tutoring app, served by Git
   - `sync.js` tests the merge logic; `cloud.js` runs the real store code against a stand-in Firestore (save, retry, delete, restore).
   - `teach.js` checks the lessons and worked solutions.
   - `tests.js` checks the practice papers and what happens after them.
+  - `tables.js` tests the times tables trainer.
   - `weekly.js` tests the weekly school spelling lists.
-  - `ui.js`, `ui-weekly.js`, `ui-teach.js` and `ui-close.js` are Playwright walk-throughs. They need a local build served at http://localhost:8123, for example `OUT=/tmp/b node build.js && (cd /tmp/b && python3 -m http.server 8123)`.
+  - `ui.js`, `ui-weekly.js`, `ui-teach.js`, `ui-tables.js` and `ui-close.js` are Playwright walk-throughs. They need a local build served at http://localhost:8123, for example `OUT=/tmp/b node build.js && (cd /tmp/b && python3 -m http.server 8123)`.
 
 ## Adding content
 Skills are registered with `TT.skill({id, subj, strand, y, title, gen})` in the subject files.
@@ -40,6 +41,11 @@ Skills are registered with `TT.skill({id, subj, strand, y, title, gen})` in the 
 - `E.buildSession` adds up to 4 of them per practice (mode `focus`, shown as "From your test") until each is right first time twice in a row. A finished entry keeps `x` set so that syncing can't bring it back.
 - `test/tests.js` builds every paper and checks all this.
 
+## Times tables trainer
+- `tables.js` holds the logic and `ui.js` the screens. Each of the 66 facts (2 to 12, 7 × 8 the same as 8 × 7) has its own record in `prog.tt`, with a box from 0 to 5 that decides when it comes back. Known means box 3 or more: right and quick (8 seconds in Year 2, 7 in Year 3, 6 from Year 4).
+- Times tables met in everyday practice and in the check feed the same records (`T.fromQuestion`). When every fact in a group is known, the matching everyday skill counts as mastered (`T.creditSkills`).
+- Syncing keeps the latest answer for each fact.
+
 ## No repeats
 `E.fresh` picks a question the child hasn't had this session or lately (`rec.q` holds recent fingerprints per skill, `E.sig` makes them). Use it, not `E.gen`, anywhere a child is shown practice questions.
 
@@ -54,7 +60,7 @@ Skills are registered with `TT.skill({id, subj, strand, y, title, gen})` in the 
 ```
 cd source
 FIREBASE_JSON="$(cat firebase.json)" OUT=.. node build.js
-node test/gen.js && node test/levels.js && node test/sync.js && node test/cloud.js && node test/weekly.js && node test/teach.js && node test/tests.js
+node test/gen.js && node test/levels.js && node test/sync.js && node test/cloud.js && node test/weekly.js && node test/teach.js && node test/tests.js && node test/tables.js
 cd .. && git add -A && git commit -m "..." && git push origin main
 ```
 Pages republishes within a minute or two. Families' progress lives in Firestore and in each device's localStorage (`tutor.v1`), not in this repo, so deploys never touch it.

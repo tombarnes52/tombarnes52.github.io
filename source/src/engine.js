@@ -446,6 +446,7 @@
     const ev = answer1(prog, item, score, sid, now, ms, allow);
     E.seen(prog, item);
     focusAnswer(prog, item, score, now || Date.now());
+    if (TT.tables && item.q && score !== 0.5) TT.tables.fromQuestion(prog, item.q, { ok: score >= 1, ms, light: true, year: 4 }, now);
     if (item.q && item.q.passage) prog.lp = Math.max(prog.lp || 0, now || Date.now());
     return ev;
   };
@@ -660,6 +661,7 @@
     out.snap = uni(a.snap, b.snap);
     if (a.wa || b.wa) { out.wa = uni(a.wa, b.wa); if (out.wa.length > 3000) out.wa = out.wa.slice(-3000); }
     if (a.les || b.les) { out.les = {}; for (const k of new Set(Object.keys(a.les || {}).concat(Object.keys(b.les || {})))) out.les[k] = Math.max((a.les || {})[k] || 0, (b.les || {})[k] || 0); }
+    if (a.tt || b.tt) { out.tt = {}; for (const k of new Set(Object.keys(a.tt || {}).concat(Object.keys(b.tt || {})))) { const x = (a.tt || {})[k], y = (b.tt || {})[k]; out.tt[k] = !x ? y : !y ? x : (y.t || 0) > (x.t || 0) ? y : (x.t || 0) > (y.t || 0) ? x : (y.n || 0) > (x.n || 0) ? y : x; } }
     if (a.focus || b.focus) out.focus = uni(a.focus, b.focus);
     if (a.lp || b.lp) out.lp = Math.max(a.lp || 0, b.lp || 0);
     out.ck = {};

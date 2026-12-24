@@ -271,6 +271,7 @@
       <div class="hero">${TT.S.pip(todayN ? 'happy' : '')}<div class="speech">${todayN ? `Brilliant, ${esc(c.name)}! You've done ${todayN} today. Want to do another?` : streak > 1 ? `${streak} days in a row! Let's keep it going.` : `Hi ${esc(c.name)}! Ready to learn something new?`}</div></div>
       <button class="btn primary big" data-a="practise">▶ Start today's practice</button>
       ${c.wk && c.wk.words && c.wk.words.length ? (() => { const sm = W.summary(pr, c.wk), when = W.whenText(c.wk, now()); return `<button class="btn big wkbtn" data-a="wk">📝 This week's spellings<span class="small">${sm.learnt} of ${sm.total} learnt${when ? ' · ' + when : ''}</span></button>`; })() : ''}
+      ${showTables(c, pr) ? (() => { const s = TB.summary(pr); return `<button class="btn big ttbtn" data-a="tables">✖ Times tables<span class="small">${s.known} of ${s.total} known${s.due ? ` · ${s.due} to practise` : ''}</span></button>`; })() : ''}
       <div class="statrow"><span class="stat">⭐ <b>${stars}</b> stars</span><span class="stat">🔥 <b>${streak}</b> day streak</span><span class="stat">🎁 <b>${Math.floor(stars / E.STICKER_EVERY)}</b> stickers</span></div>
       <h2>Pick a subject</h2><div class="tiles">${tiles}
       ${tests.length ? `<button class="tile" style="background:var(--c-tests)" data-a="tests"><span class="ic">✎</span><span><span class="nm">Practice tests</span><br><span class="lv">${tests.length} available</span></span></button>` : ''}
@@ -502,7 +503,7 @@
     if (s.i + 1 >= s.items.length) return finishSession();
     s.i++; s.tries = 0; s.st = {}; if (!maybeLesson()) render(); window.scrollTo(0, 0);
   };
-  A.quit = () => { const s = UI.ses; clearTimeout(s && s.adv); tts.stop(); if (s && s.kind === 'weekly') { if (s.mock) return confirmBox('Stop the practice test? Your score will not be saved.', () => go('wk'), () => {}); return s.answered ? wkFinish() : go('wk'); } if (s && s.kind === 'test') return confirmBox('Stop this test? It will not be saved.', () => { clearInterval(s.timer); go('tests'); }, () => {}); if (s && s.answered) finishSession(); else go('home'); };
+  A.quit = () => { const s = UI.ses; clearTimeout(s && s.adv); tts.stop(); if (s && s.kind === 'tables') return ttFinish(); if (s && s.kind === 'weekly') { if (s.mock) return confirmBox('Stop the practice test? Your score will not be saved.', () => go('wk'), () => {}); return s.answered ? wkFinish() : go('wk'); } if (s && s.kind === 'test') return confirmBox('Stop this test? It will not be saved.', () => { clearInterval(s.timer); go('tests'); }, () => {}); if (s && s.answered) finishSession(); else go('home'); };
   function finishSession() {
     const s = UI.ses, c = kid(), pr = prog(), t = now();
     const bonus = bonusOf(s), before = s.starsBefore;
@@ -655,6 +656,86 @@
       <p class="muted">${s.correct} out of ${s.answered} right first time.${sm ? (sm.learnt ? ` You know ${sm.learnt} of your ${sm.total} words now${sm.learnt === sm.total ? '. Amazing!' : '.'}` : ' Practise again tomorrow and your words will start turning into stars.') : ''}</p>${sticker}${backBtn}</div>`;
   };
 
+  /* ---------------- times tables trainer ---------------- */
+  const TB = TT.tables;
+  const showTables = (c, pr) => { const y = TT.childYear(c), m = (c.settings.subjects || {}).maths; return m !== false && (y >= 2 || Object.keys(pr.tt || {}).length > 0); };
+  // the grid: every fact twice (7 × 8 and 8 × 7), coloured by how well it is known
+  function ttGrid(pr, o) {
+    o = o || {};
+    const cell = (a, b) => { const st = TB.state(TB.rec(pr, TB.key(a, b))), nw = o.fresh && o.fresh.includes(TB.key(a, b)), t = `${a} × ${b}: ${{ new: 'not met yet', learning: 'learning', nearly: 'nearly there', slow: 'right, but slow', known: 'known' }[st]}`; return o.tap ? `<button class="tc ${st}${nw ? ' nw' : ''}" data-a="ttcell" data-x="${a}" data-y="${b}" aria-label="${t}">${st === 'new' ? '' : a * b}</button>` : `<span class="tc ${st}${nw ? ' nw' : ''}" title="${t}">${st === 'new' ? '' : a * b}</span>`; };
+    return `<div class="ttgrid"><span class="th">×</span>${TB.NUMS.map((n) => `<span class="th">${n}</span>`).join('')}${TB.NUMS.map((a) => `<span class="th">${a}</span>${TB.NUMS.map((b) => cell(a, b)).join('')}`).join('')}</div>
+      <p class="small muted legend center"><span class="tk known"></span> known <span class="tk slow"></span> right but slow <span class="tk nearly"></span> nearly there <span class="tk learning"></span> learning <span class="tk"></span> not met yet</p>`;
+  }
+  A.tables = () => { UI.ttTable = 0; go('tables'); };
+  VIEWS.tables = () => {
+    const c = kid(), pr = prog(), s = TB.summary(pr), sel = UI.ttTable || 0, y = TT.childYear(c), tip = UI.p && UI.p.tip;
+    const say = !Object.keys(pr.tt || {}).length ? "Let's see which facts you know already. Be as quick as you can!" : s.known === s.total ? 'You know them all! A quick round now and then keeps them sharp.' : `You know ${s.known} of ${s.total} facts.${s.due ? ` ${s.due} ${s.due === 1 ? 'is' : 'are'} ready to practise today.` : ''}`;
+    return `${top(back(), 'Times tables')}<div class="wrap"><div class="hero">${TT.S.pip('happy')}<div class="speech">${say}</div></div>
+      <button class="btn primary big col" data-a="ttstart">▶ ${sel ? `Practise the ${sel} times table` : 'Start a round'}<span class="small">about 3 minutes</span></button>
+      <div class="chips" role="group" aria-label="Choose a times table"><button class="chipb ${sel ? '' : 'on'}" data-a="ttpick" data-t="0">Mix</button>${TB.NUMS.map((t) => `<button class="chipb ${sel === t ? 'on' : ''}" data-a="ttpick" data-t="${t}">${t}${s.tables[t].known === s.tables[t].total ? ' ✓' : ''}</button>`).join('')}</div>
+      <div class="panel"><h3>Your times tables grid</h3>${ttGrid(pr, { tap: true })}${tip ? `<div class="howbox" id="tip"><b>${tip[0]} × ${tip[1]}</b>${stepList(TT.tableTip(tip[0], tip[1]))}</div>` : '<p class="center small muted">Tap a square to see how to work it out.</p>'}</div>
+      ${y >= 3 ? '<button class="btn" data-a="testintro" data-id="ttc">Try the times tables check: 25 questions, 6 seconds each</button>' : ''}</div>`;
+  };
+  A.ttpick = (el) => { UI.ttTable = Number(el.dataset.t); render(); };
+  A.ttcell = (el) => { const y = window.scrollY; UI.p = Object.assign({}, UI.p, { tip: [Number(el.dataset.x), Number(el.dataset.y)] }); render(); window.scrollTo(0, y); const t = document.getElementById('tip'); if (t && t.getBoundingClientRect().bottom > window.innerHeight) t.scrollIntoView({ block: 'end' }); };
+  A.ttstart = () => {
+    const c = kid(), pr = prog();
+    UI.ses = Object.assign(TB.start({ table: UI.ttTable || 0 }), { id: TT.uid(), kind: 'tables', r: TT.R(), start: now(), starsBefore: E.stars(pr), known0: TB.summary(pr).known, answered: 0, correct: 0, stars: 0, st: {}, won: [], year: TT.childYear(c) });
+    ttNext();
+  };
+  function ttNext() {
+    const s = UI.ses; if (!s || s.kind !== 'tables') return;
+    const q = TB.next(s, prog(), s.r, now());
+    if (!q) return ttFinish();
+    s.q = q; s.st = { shownAt: now() }; UI.view = 'ttplay'; render(); window.scrollTo(0, 0);
+    if (tts.ok && kid().settings.autoRead) tts.speak(q.form === 'x' ? `${q.a} times ${q.b}` : q.form === 'd' ? `${q.a * q.b} divided by ${q.a}` : `${q.a} times what makes ${q.a * q.b}?`);
+  }
+  VIEWS.ttplay = () => {
+    const s = UI.ses, q = s.q, st = s.st, fb = st.fb, big = q.text.replace('□', `<span class="ttans ${fb ? fb.k : ''}">${esc(st.v || (fb && fb.k === 'bad' ? q.answer : '')) || '&nbsp;'}</span>`);
+    const tag = q.why === 'again' ? 'One more time' : q.why === 'new' ? 'Do you know this one?' : 'Times tables';
+    return `<header class="top"><div class="in qtop"><button class="iconbtn" data-a="quit" aria-label="Stop">✕</button><div class="prog"><i style="width:${Math.min(100, pct(s.n - 1, s.max))}%"></i></div><span class="chip">⭐ ${s.stars}</span></div></header>
+      <div class="wrap"><div class="qcard tt"><span class="qtag" style="background:var(--c-maths)">${tag}</span><div class="ttq">${big}</div>
+      ${fb ? `<div class="fb ${fb.k}">${fb.h}</div>${fb.k === 'bad' ? '<div class="actions"><button class="btn primary big" data-a="ttgo">Next →</button></div>' : ''}` : `<div class="ttbar"><i style="animation-duration:${TB.limit(s.year)}s"></i></div><div class="keypad">${[1, 2, 3, 4, 5, 6, 7, 8, 9, '⌫', 0, '✓'].map((k) => `<button class="k ${k === '✓' ? 'ok' : ''}" data-a="ttkey" data-v="${k}" aria-label="${k === '✓' ? 'Check' : k === '⌫' ? 'Delete' : k}">${k}</button>`).join('')}</div>`}</div></div>`;
+  };
+  A.ttkey = (el) => {
+    const s = UI.ses, st = s && s.st, k = el.dataset.v; if (!st || st.fb || UI.view !== 'ttplay') return;
+    if (k === '✓') return st.v ? ttAnswer(Number(st.v)) : null;
+    st.v = k === '⌫' ? (st.v || '').slice(0, -1) : ((st.v || '') + k).slice(0, 3);
+    const a = document.querySelector('.ttans'); if (a) a.textContent = st.v || '\u00a0';
+  };
+  A.ttgo = () => ttNext();
+  function ttAnswer(v) {
+    const s = UI.ses, q = s.q, st = s.st, pr = prog(), ms = now() - st.shownAt, ok = v === q.answer;
+    const res = TB.result(s, pr, q, ok, ms > 45000 ? 45000 : ms, s.year, now());
+    s.answered++; if (ok) s.correct++;
+    if (ok && s.correct % 2 === 0) s.stars++;
+    if (res.known && !s.won.includes(q.k)) s.won.push(q.k);
+    const fact = q.form === 'x' ? `${q.a} × ${q.b} = ${q.a * q.b}` : q.form === 'd' ? `${q.a * q.b} ÷ ${q.a} = ${q.b}` : `${q.a} × ${q.b} = ${q.a * q.b}`;
+    if (ok) st.fb = { k: 'good', h: `<b class="fbh">${res.quick ? s.r.pick(['Yes!', 'Quick!', 'Spot on!', 'Got it!']) : 'Right! Can you get faster?'}</b>` };
+    else st.fb = { k: 'bad', h: `<b class="fbh">${fact}</b>${stepList(q.form === 'x' ? TT.tableTip(q.a, q.b) : [`Think: ${q.a} times what makes ${q.a * q.b}?`].concat(TT.tableTip(q.a, q.b)))}<p class="muted">You'll see this one again in a moment.</p>` };
+    ttSave(s, pr); render();
+    if (ok) { const my = s.n; s.adv = setTimeout(() => { if (UI.ses === s && UI.view === 'ttplay' && s.n === my) ttNext(); }, res.quick ? 550 : 1000); }
+    else if (tts.ok && kid().settings.autoRead) tts.speak(TT.tableTip(q.a, q.b).join(' ').replace(/×/g, 'times').replace(/=/g, 'is').replace(/−/g, 'take away'));
+  }
+  function ttSave(s, pr) {
+    const t = now();
+    E.saveSession(pr, { id: s.id, d: E.dayKey(s.start), t: s.start, u: t, ms: t - s.start, n: s.answered, c: s.correct, st: s.stars, subj: 'maths', lv: [], jp: [], tt: 1 });
+    St.saveProg(kid().id);
+  }
+  function ttFinish() {
+    const s = UI.ses, c = kid(), pr = prog(); clearTimeout(s.adv);
+    if (!s.answered) return go('tables');
+    ttSave(s, pr); s.credit = TB.creditSkills(pr, now()); St.saveProg(c.id); St.flush();
+    go('ttdone'); if (TB.summary(pr).known > s.known0) confetti();
+  }
+  VIEWS.ttdone = () => {
+    const s = UI.ses, pr = prog(), sm = TB.summary(pr), F = (k) => { const f = TB.byKey[k]; return `${f.a} × ${f.b} = ${f.a * f.b}`; }, weak = [...new Set(s.fresh)].filter((k) => !TB.known(TB.rec(pr, k)));
+    return `${top('', 'Round finished')}<div class="wrap"><div class="done">${TT.S.pip('happy')}<h1>${s.correct} out of ${s.answered}</h1><p class="muted">+${s.stars} star${s.stars === 1 ? '' : 's'} · you know ${sm.known} of ${sm.total} facts${sm.known > s.known0 ? `, ${sm.known - s.known0} more than before` : ''}</p></div>
+      ${weak.length ? `<div class="panel"><h3>Say these out loud three times</h3><div class="ttlist">${weak.map((k) => `<b>${F(k)}</b>`).join('')}</div></div>` : ''}
+      <div class="panel"><h3>Your grid</h3>${ttGrid(pr, { fresh: s.won.filter((k) => TB.known(TB.rec(pr, k))) })}</div>
+      <div class="actions"><button class="btn primary big" style="max-width:420px" data-a="ttstart">Another round</button><button class="btn" data-a="home">Home</button></div></div>`;
+  };
+
   /* ---------------- tests ---------------- */
   A.tests = () => go('tests');
   VIEWS.tests = () => {
@@ -752,6 +833,7 @@
     pr.tests.push(res);
     // what was missed comes back in practice; nothing asked here is asked again soon
     const answered = (j) => s.ans[j] != null && s.ans[j] !== '' && !(Array.isArray(s.ans[j]) && !s.ans[j].length);
+    if (t.id === 'ttc') s.items.forEach((it, j) => TB.fromQuestion(pr, it.q, { ok: review[j].ok, quick: true, light: false, year: 4 }, now()));
     const next = E.applyTest(pr, c, t.id, s.items.map((it, j) => ({ skillId: it.skillId, ok: review[j].ok, answered: answered(j) })), s.id, now());
     s.items.forEach((it, j) => { if (answered(j)) E.seen(pr, it); });
     St.saveProg(c.id); St.flush();
@@ -849,6 +931,7 @@
       <div class="panel"><h3>Recently levelled up</h3>${ups.length ? `<ul class="list">${ups.slice(0, 10).map((x) => `<li>⭐ ${esc(x.s.title)} <span class="muted">· ${fmtDate(x.m)}</span></li>`).join('')}</ul>` : '<p class="muted">Nothing yet in the last two weeks.</p>'}</div>
       <div class="panel"><h3>Subjects</h3><p class="small muted legend"><span class="dot m"></span> mastered <span class="dot p"></span> known from the level check <span class="dot l"></span> learning <span class="dot s"></span> finding it hard <span class="dot"></span> not started. "Mark as known" skips a skill; "Practise again" brings it back.</p>${subjHtml}</div>
       ${focusHtml}
+      ${showTables(c, pr) ? (() => { const s = TB.summary(pr), F = (f) => `${f.a} × ${f.b}`; return `<div class="panel"><h3>Times tables</h3><p>${s.known} of ${s.total} facts known: right, and within ${TB.limit(y)} seconds.</p>${ttGrid(pr)}${s.weak.length ? `<p class="small"><b>To practise:</b> ${s.weak.slice(0, 14).map(F).join(', ')}${s.weak.length > 14 ? '…' : ''}</p>` : ''}${s.slowList.length ? `<p class="small"><b>Right but slow:</b> ${s.slowList.slice(0, 14).map(F).join(', ')}${s.slowList.length > 14 ? '…' : ''}</p>` : ''}<p class="small muted">7 × 8 and 8 × 7 count as one fact. Three minutes a day works better than a long session. Schools test this in the summer term of Year 4.</p></div>`; })() : ''}
       <div class="panel"><h3>Practice tests and writing</h3>${tests.length ? `<ul class="list">${tests.map((t) => `<li><b>${esc((TT.testById[t.test] || {}).name || t.test)}</b>: ${t.score}/${t.max} (${pct(t.score, t.max)}%) <span class="muted">· ${fmtDate(t.t)}${t.lvl ? ` · level ${t.lvl}` : ''}</span></li>`).join('')}</ul>` : '<p class="muted">No tests yet.</p>'}
       ${pr.writing.length ? `<h4>Writing notes</h4><ul class="list">${pr.writing.slice(-5).reverse().map((w) => `<li>${w.score}/${w.of} · ${fmtDate(w.t)}${w.note ? ` · <i>${esc(w.note)}</i>` : ''}</li>`).join('')}</ul>` : ''}</div>`;
   }
@@ -964,6 +1047,7 @@
     if (f) { if (el.tagName !== 'INPUT') e.preventDefault(); f(el, e); }
   });
   document.addEventListener('keydown', (e) => {
+    if (UI.view === 'ttplay') { const st = UI.ses.st; if (st.fb) { if (e.key === 'Enter' && st.fb.k === 'bad') { e.preventDefault(); A.ttgo(); } return; } const k = e.key === 'Backspace' ? '⌫' : e.key === 'Enter' ? '✓' : /^[0-9]$/.test(e.key) ? e.key : null; if (k) { e.preventDefault(); A.ttkey({ dataset: { v: k } }); } return; }
     if (UI.view !== 'play' && UI.view !== 'test' && UI.view !== 'wplay') return;
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
     const q = curQ(); if (!q) return;

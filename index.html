@@ -179,6 +179,19 @@ svg.net { max-width: 100%; }
 .hole { fill: var(--card); }
 .pe { fill: none; stroke: #1b2340; stroke-width: 4; stroke-linecap: round; } .pk { fill: #1b2340; }
 
+/* times tables */
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; } .chipb { border: 2px solid var(--line); background: var(--card); color: var(--ink); border-radius: 99px; min-width: 48px; min-height: 48px; padding: 0 14px; font: 600 18px var(--fh); } .chipb.on { background: var(--c-maths); border-color: var(--c-maths); color: #fff; }
+.ttgrid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 3px; max-width: 560px; margin: 0 auto 8px; }
+.ttgrid .th { display: grid; place-items: center; font: 700 clamp(11px, 2.6vw, 16px) var(--fh); color: var(--muted); aspect-ratio: 1; }
+.tc { display: grid; place-items: center; aspect-ratio: 1; border-radius: 6px; border: 0; padding: 0; background: var(--soft); font: 600 clamp(9px, 2.5vw, 15px) var(--fh); color: #1b2340; min-width: 0; }
+.tc.known, .tk.known { background: #7fd6a0; } .tc.slow, .tk.slow { background: #ffd66b; } .tc.nearly, .tk.nearly { background: #bfe3ff; } .tc.learning, .tk.learning { background: #ffc3b8; } .tc.nw { outline: 3px solid var(--sun); }
+.tk { display: inline-block; width: 14px; height: 14px; border-radius: 4px; background: var(--soft); border: 1px solid var(--line); vertical-align: -2px; margin-left: 8px; }
+.qcard.tt { text-align: center; } .qcard.tt .qtag { margin-right: auto; } .ttq { font: 700 clamp(40px, 11vw, 64px) var(--fh); margin: 10px 0 14px; white-space: nowrap; }
+.ttans { display: inline-block; min-width: 1.9em; padding: 0 .15em; border-bottom: 5px solid var(--c-maths); } .ttans.good { color: var(--good, #0c8f4d); border-color: currentColor; } .ttans.bad { color: var(--coral); border-color: currentColor; }
+.ttbar { height: 8px; max-width: 340px; margin: 0 auto 16px; border-radius: 8px; background: var(--soft); overflow: hidden; } .ttbar i { display: block; height: 100%; width: 100%; background: var(--sun); transform-origin: left; animation: ttrun linear forwards; } @keyframes ttrun { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+.keypad .k.ok { background: var(--sun); color: #1b2340; } .qcard.tt .fb { text-align: left; } .ttlist { display: grid; gap: 8px; font: 700 28px var(--fh); text-align: center; }
+@media (prefers-reduced-motion: reduce) { .ttbar i { animation-timing-function: steps(6); } }
+
 /* passage */
 .passage { background: var(--soft); border-radius: 18px; padding: 16px 20px; margin: 0 0 16px; max-height: 46vh; overflow: auto; border-left: 6px solid var(--c-reading); }
 .passage h3 { margin-bottom: 4px; } .passage .kind { font-size: 14px; color: var(--muted); margin-bottom: 8px; text-transform: capitalize; }
@@ -333,8 +346,10 @@ svg.net { max-width: 100%; }
 
 /* weekly spellings */
 .field textarea { font-family: var(--fb); line-height: 1.5; resize: vertical; color: var(--ink); }
-.btn.wkbtn { margin-top: 12px; background: var(--c-spelling); color: #fff; flex-direction: column; gap: 2px; }
-.btn.wkbtn .small { font-family: var(--fb); font-size: 16px; font-weight: 400; opacity: .95; }
+.btn.wkbtn, .btn.ttbtn { margin-top: 12px; background: var(--c-spelling); color: #fff; flex-direction: column; gap: 2px; }
+.btn.ttbtn { background: var(--c-maths); }
+.btn.col { flex-direction: column; gap: 2px; } .btn.primary .small { display: block; font: 400 15px var(--fb); opacity: .8; }
+.btn.wkbtn .small, .btn.ttbtn .small { font-family: var(--fb); font-size: 16px; font-weight: 400; opacity: .95; }
 .wklist { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 10px; margin: 10px 0 24px; }
 .wkw { border: 2px solid var(--line); background: var(--card); color: var(--ink); border-radius: 14px; padding: 12px 14px; min-height: 56px; font: 600 22px var(--fb); display: flex; justify-content: space-between; align-items: center; gap: 6px; }
 .wkw.got { border-color: var(--good); background: var(--goodSoft); }
@@ -1220,6 +1235,7 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
     const ev = answer1(prog, item, score, sid, now, ms, allow);
     E.seen(prog, item);
     focusAnswer(prog, item, score, now || Date.now());
+    if (TT.tables && item.q && score !== 0.5) TT.tables.fromQuestion(prog, item.q, { ok: score >= 1, ms, light: true, year: 4 }, now);
     if (item.q && item.q.passage) prog.lp = Math.max(prog.lp || 0, now || Date.now());
     return ev;
   };
@@ -1434,6 +1450,7 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
     out.snap = uni(a.snap, b.snap);
     if (a.wa || b.wa) { out.wa = uni(a.wa, b.wa); if (out.wa.length > 3000) out.wa = out.wa.slice(-3000); }
     if (a.les || b.les) { out.les = {}; for (const k of new Set(Object.keys(a.les || {}).concat(Object.keys(b.les || {})))) out.les[k] = Math.max((a.les || {})[k] || 0, (b.les || {})[k] || 0); }
+    if (a.tt || b.tt) { out.tt = {}; for (const k of new Set(Object.keys(a.tt || {}).concat(Object.keys(b.tt || {})))) { const x = (a.tt || {})[k], y = (b.tt || {})[k]; out.tt[k] = !x ? y : !y ? x : (y.t || 0) > (x.t || 0) ? y : (x.t || 0) > (y.t || 0) ? x : (y.n || 0) > (x.n || 0) ? y : x; } }
     if (a.focus || b.focus) out.focus = uni(a.focus, b.focus);
     if (a.lp || b.lp) out.lp = Math.max(a.lp || 0, b.lp || 0);
     out.ck = {};
@@ -5415,6 +5432,135 @@ nvr.matrix5 :: See how the first shape changes into the second. | Did it turn, f
   };
 })();
 
+/* ---- tables.js ---- */
+/* tables.js — the times tables trainer: remembers every fact on its own (7 × 8 and 8 × 7 are one fact),
+   brings weak ones back sooner, and only counts a fact as known when it is right and quick. No screen code here. */
+(function () {
+  const G = typeof window !== 'undefined' ? window : globalThis;
+  const TT = G.TT, E = TT.engine, DAY = 864e5;
+  const T = (TT.tables = {});
+
+  // the order schools teach them: 2, 10, 5 (Year 2), 3, 4, 8 (Year 3), then the rest (Year 4)
+  T.STAGES = [[2, 10, 5], [3, 4, 8], [11, 6, 9, 12, 7]];
+  T.NUMS = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+  const MULT = [2, 10, 5, 3, 4, 11, 9, 6, 8, 7, 12];
+  T.key = (a, b) => (a <= b ? a + 'x' + b : b + 'x' + a);
+  T.FACTS = []; // in teaching order
+  { const have = new Set(); for (const stage of T.STAGES) for (const m of MULT) for (const t of stage) { const k = T.key(t, m); if (!have.has(k)) { have.add(k); T.FACTS.push({ k, a: Math.min(t, m), b: Math.max(t, m), t }); } } }
+  T.byKey = Object.fromEntries(T.FACTS.map((f) => [f.k, f]));
+
+  /* rec = { b: box 0-5, n: times asked, ok, t: last asked, due, sp: last speeds in ms, m: when it was first known } */
+  const WAIT = [0, 1, 2, 4, 9, 21]; // days until a fact comes back, by box
+  T.KNOWN = 3;
+  T.limit = (year) => (year <= 2 ? 8 : year === 3 ? 7 : 6); // seconds that count as quick (the Year 4 check allows 6)
+  T.rec = (prog, k) => (prog.tt || {})[k];
+  T.known = (rec) => !!rec && rec.b >= T.KNOWN;
+  T.state = (rec) => (!rec || !rec.n ? 'new' : rec.b >= T.KNOWN ? 'known' : rec.slow ? 'slow' : rec.b >= 1 ? 'nearly' : 'learning');
+
+  /* how = { ok, ms, year, light } ; light = it came up somewhere else in the app, so it only nudges the box */
+  T.answer = function (prog, a, b, how, now) {
+    now = now || Date.now();
+    if (!T.byKey[T.key(a, b)]) return null;
+    prog.tt = prog.tt || {};
+    const k = T.key(a, b), r = prog.tt[k] || (prog.tt[k] = { b: 0, n: 0, ok: 0, t: 0, due: 0, sp: [] });
+    const first = !r.n, was = r.b, quick = how.ok && (how.ms == null ? how.quick !== false : how.ms <= T.limit(how.year == null ? 4 : how.year) * 1000);
+    r.n++; r.t = now;
+    if (how.ok) { r.ok++; if (how.ms) r.sp = (r.sp || []).concat(Math.min(Math.round(how.ms), 60000)).slice(-4); }
+    if (how.ok && quick) {
+      r.slow = 0;
+      // already knew it: straight to "known"; otherwise one step up, at most once a day once it has left box 1
+      if (first && !how.light) r.b = T.KNOWN;
+      else if (r.b < 1 || now - (r.up || 0) > DAY / 2) { r.b = Math.min(5, r.b + 1); }
+      if (r.b !== was) r.up = now;
+      r.due = Math.max(r.due > now && how.light ? r.due : 0, now + WAIT[r.b] * DAY - DAY / 4);
+    } else if (how.ok) { r.slow = 1; r.b = Math.max(1, Math.min(r.b, 2)); r.due = now + DAY * 0.75; }
+    else { r.slow = 0; r.b = how.light ? Math.max(0, r.b - 1) : Math.max(0, Math.min(r.b - 2, 1)); r.due = now; }
+    if (r.b >= T.KNOWN && !r.m) r.m = now;
+    return { k, first, quick, up: r.b > was, known: r.b >= T.KNOWN && was < T.KNOWN, lost: r.b < T.KNOWN && was >= T.KNOWN };
+  };
+  /* times tables met in everyday practice and in tests count too */
+  T.fromQuestion = function (prog, q, how, now) {
+    const m = String((q && (q.big || q.prompt)) || '').match(/^(\d+) ([×÷]) (\d+) = □$/);
+    if (!m) return null;
+    const x = Number(m[1]), y = Number(m[3]), a = m[2] === '×' ? x : x / y;
+    return T.answer(prog, a, y, how, now);
+  };
+
+  T.summary = function (prog, now) {
+    now = now || Date.now();
+    const s = { total: T.FACTS.length, known: 0, learning: 0, slow: 0, fresh: 0, due: 0, weak: [], slowList: [], tables: {} };
+    for (const t of T.NUMS) s.tables[t] = { known: 0, total: T.NUMS.length };
+    for (const f of T.FACTS) {
+      const r = T.rec(prog, f.k), st = T.state(r);
+      if (st === 'known') { s.known++; for (const t of new Set([f.a, f.b])) s.tables[t].known++; } else if (st === 'new') s.fresh++; else { s.learning++; if (st === 'slow') { s.slow++; s.slowList.push(f); } else s.weak.push(f); }
+      if (r && r.n && r.due <= now) s.due++;
+    }
+    return s;
+  };
+  /* when every fact in a table skill is known, the matching skill in everyday practice is mastered too */
+  const GROUPS = { 'm.md.t2510': [2, 5, 10], 'm.md.t348': [3, 4, 8], 'm.md.all': T.NUMS };
+  T.creditSkills = function (prog, now) {
+    now = now || Date.now(); const out = [];
+    for (const id in GROUPS) {
+      const rec = prog.sk[id]; if (!TT.skillById[id] || E.isM(rec)) continue;
+      if (!T.FACTS.every((f) => !(GROUPS[id].includes(f.a) || GROUPS[id].includes(f.b)) || T.known(T.rec(prog, f.k)))) continue;
+      prog.sk[id] = Object.assign(rec || { n: 0, h: [], ss: 0, ls: null, ok: 0 }, { s: 'M', m: now, t: now, rv: 1, due: now + 7 * DAY, miss: 0, pl: false, strug: 0, slow: 0 });
+      E.log(prog, 'up', id, null, now); out.push(id);
+    }
+    return out;
+  };
+
+  /* a short round: weak and due facts, with up to three facts that are being learnt */
+  T.start = (o) => Object.assign({ n: 0, max: 20, done: {}, again: [], fresh: [], last: null, table: 0 }, o);
+  T.next = function (s, prog, r, now) {
+    now = now || Date.now();
+    if (s.n >= s.max && !(s.again.length && s.n < s.max + 4)) return null;
+    const pool = T.FACTS.filter((f) => !s.table || f.a === s.table || f.b === s.table), rec = (f) => T.rec(prog, f.k), free = (f) => !s.done[f.k] && f.k !== s.last;
+    let f = null, why = '';
+    const i = s.again.findIndex((x) => x.at <= s.n && x.k !== s.last);
+    if (i >= 0) { f = T.byKey[s.again[i].k]; s.again.splice(i, 1); why = 'again'; }
+    if (!f && s.n >= s.max) return null;
+    const due = pool.filter((x) => rec(x) && rec(x).n && rec(x).due <= now && free(x)).sort((x, y) => rec(x).b - rec(y).b || rec(x).due - rec(y).due);
+    const fresh = s.fresh.length < 3 ? pool.filter((x) => (!rec(x) || !rec(x).n) && free(x)) : [];
+    if (!f && fresh.length && (s.n % 3 === 0 || !due.length)) { f = fresh[0]; why = 'new'; }
+    if (!f && due.length) { f = due[r.int(0, Math.min(2, due.length - 1))]; why = 'due'; }
+    if (!f && fresh.length) { f = fresh[0]; why = 'new'; }
+    if (!f) { // nothing waiting: keep going with the least sure ones, then any
+      const met = pool.filter((x) => rec(x) && rec(x).n && x.k !== s.last), left = met.filter(free);
+      const l = (left.length ? left : met).sort((x, y) => (s.done[x.k] || 0) - (s.done[y.k] || 0) || rec(x).b - rec(y).b); if (!l.length) return null;
+      f = l[r.int(0, Math.min(3, l.length - 1))]; why = 'extra';
+    }
+    s.last = f.k; s.n++; s.done[f.k] = (s.done[f.k] || 0) + 1;
+    const flip = r.chance(0.5), a = flip ? f.b : f.a, b = flip ? f.a : f.b, kn = T.known(rec(f));
+    const form = kn && why !== 'again' ? r.pick(['x', 'x', 'd', 'g']) : 'x';
+    return { k: f.k, a, b, why, form, answer: form === 'x' ? a * b : b, text: form === 'd' ? `${a * b} ÷ ${a} = □` : form === 'g' ? `${a} × □ = ${a * b}` : `${a} × ${b} = □` };
+  };
+  /* call after each answer; ok = right first time */
+  T.result = function (s, prog, q, ok, ms, year, now) {
+    const before = T.rec(prog, q.k), firstEver = !before || !before.n;
+    const res = T.answer(prog, q.a, q.b, { ok, ms, year }, now);
+    if (firstEver && !(ok && res.quick) && !s.fresh.includes(q.k)) s.fresh.push(q.k);
+    // a miss, or a fact being learnt, comes round again soon in the same round
+    if (!ok) s.again.push({ k: q.k, at: s.n + 2 }, { k: q.k, at: s.n + 6 });
+    else if (!res.quick && q.why !== 'again') s.again.push({ k: q.k, at: s.n + 4 });
+    if (s.again.length > 8) s.again = s.again.slice(0, 8);
+    return res;
+  };
+
+  /* the times tables check: 25 questions, more of the 6, 7, 8, 9 and 12 times tables, no fact asked twice */
+  T.check = function (r) {
+    const LIM = { 2: [0, 2], 3: [1, 3], 4: [1, 3], 5: [1, 3], 6: [2, 4], 7: [2, 4], 8: [2, 4], 9: [2, 4], 10: [0, 2], 11: [1, 3], 12: [2, 4] };
+    for (let g = 0; g < 200; g++) {
+      const n = Object.fromEntries(T.NUMS.map((t) => [t, LIM[t][0]])); let sum = Object.values(n).reduce((a, b) => a + b, 0);
+      while (sum < 25) { const t = r.pick(T.NUMS); if (n[t] < LIM[t][1]) { n[t]++; sum++; } }
+      const seen = new Set(), out = [];
+      for (const t of r.shuffle(T.NUMS)) for (let i = 0, tries = 0; i < n[t] && tries < 80; tries++) { const m = r.int(2, 12), k = T.key(t, m); if (!seen.has(k)) { seen.add(k); out.push([t, m]); i++; } }
+      if (out.length === 25) return r.shuffle(out);
+    }
+    return r.shuffle(T.FACTS).slice(0, 25).map((f) => [f.a, f.b]);
+  };
+})();
+
 /* ---- tests.js ---- */
 /* tests.js — practice papers: 8+, 11+ (paper style and on-screen adaptive), times tables check, phonics check, writing */
 (function () {
@@ -5462,7 +5608,7 @@ nvr.matrix5 :: See how the first shape changes into the second. | Did it turn, f
     { id: 'eight.english', group: '8+ practice', name: '8+ English paper', desc: 'A reading passage and spelling, punctuation and grammar. 25 minutes.', flag: 'eightPlus', minY: 2, maxY: 4, minutes: 25, style: 'paper', build: (r, ctx) => passageItems(r, [3, 4], 5, 'Reading', ctx.prog).concat(genFrom(r, pool(['grammar', 'spelling'], 2, 4).concat(pool(['reading'], 3, 4, ['r.p'])), 12, { year: 3, noAudio: true }, 'Spelling, punctuation and grammar', ctx.prog)) },
     { id: 'eight.reasoning', group: '8+ practice', name: '8+ Reasoning paper', desc: '15 verbal and non-verbal reasoning questions, 15 minutes.', flag: 'eightPlus', minY: 2, maxY: 4, minutes: 15, style: 'paper', build: (r, ctx) => genFrom(r, pool(['reasoning'], 2, 4), 15, { year: 3 }, 'Reasoning', ctx.prog) },
     { id: 'eight.writing', group: '8+ practice', name: '8+ Writing task', desc: 'Write on paper for 20 minutes, then a grown-up marks it with a checklist.', flag: 'eightPlus', minY: 2, maxY: 4, minutes: 20, style: 'writing', level: 8 },
-    { id: 'ttc', group: 'Checks', name: 'Times tables check', desc: '25 questions, 6 seconds each, like the Year 4 multiplication check.', minY: 3, maxY: 6, minutes: 3, style: 'timed', perQ: 6, build: (r, ctx) => { const seen = new Set(), out = []; while (out.length < 25) { const a = r.int(2, 12), b = r.int(2, 12); if (seen.has(a + 'x' + b)) continue; seen.add(a + 'x' + b); out.push({ skillId: 'm.md.all', q: Q.num({ prompt: `${a} × ${b} = □`, big: `${a} × ${b} = □`, answer: a * b }), sec: 'Times tables' }); } return out; } },
+    { id: 'ttc', group: 'Checks', name: 'Times tables check', desc: '25 questions, 6 seconds each, like the Year 4 multiplication check.', minY: 3, maxY: 6, minutes: 3, style: 'timed', perQ: 6, build: (r) => TT.tables.check(r).map(([a, b]) => ({ skillId: 'm.md.all', q: Q.num({ prompt: `${a} × ${b} = □`, big: `${a} × ${b} = □`, answer: a * b }), sec: 'Times tables' })) },
     { id: 'phonics', group: 'Checks', name: 'Phonics check practice', desc: '40 words to read aloud to a grown-up: real words and alien words. The grown-up marks each one.', flag: 'phonicsCheck', minY: 0, maxY: 2, minutes: 10, style: 'parent', build: (r, ctx) => { const real = r.sample(TT.PHONICS_CHECK.real, 20), alien = r.sample(TT.PHONICS_CHECK.alien, 20); const sec1 = r.shuffle(real.slice(0, 10).map((w) => [w, 0]).concat(alien.slice(0, 10).map((w) => [w, 1]))); const sec2 = r.shuffle(real.slice(10).map((w) => [w, 0]).concat(alien.slice(10).map((w) => [w, 1]))); return sec1.concat(sec2).map(([w, a], i) => ({ skillId: 'ph.check', q: Q.read({ prompt: a ? 'Read this alien word to your grown-up.' : 'Read this word to your grown-up.', word: w, big: w, bigCls: 'readword' + (a ? ' alien' : ''), alien: !!a }), sec: i < 20 ? 'Section 1' : 'Section 2' })); } },
     { id: 'eleven.gl.maths', group: '11+ grammar school style', name: 'Maths (paper style)', desc: '25 multiple-choice and written questions, 30 minutes. You can go back.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 30, style: 'paper', build: (r, ctx) => genFrom(r, pool(['maths'], Math.min(ctx.year, 5) - 1, 6), 25, { year: 5 }, 'Maths', ctx.prog) },
     { id: 'eleven.gl.english', group: '11+ grammar school style', name: 'English (paper style)', desc: 'Comprehension, vocabulary, spelling and grammar. 30 minutes.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 30, style: 'paper', build: (r, ctx) => passageItems(r, [Math.min(ctx.year + 1, 5), Math.min(ctx.year + 1, 6)], 6, 'Reading', ctx.prog).concat(genFrom(r, pool(['grammar', 'spelling'], 3, 6).concat(pool(['reading'], 4, 6, ['r.p'])), 14, { year: 5, noAudio: true }, 'Vocabulary, spelling and grammar', ctx.prog)) },
@@ -6203,6 +6349,7 @@ nvr.matrix5 :: See how the first shape changes into the second. | Did it turn, f
       <div class="hero">${TT.S.pip(todayN ? 'happy' : '')}<div class="speech">${todayN ? `Brilliant, ${esc(c.name)}! You've done ${todayN} today. Want to do another?` : streak > 1 ? `${streak} days in a row! Let's keep it going.` : `Hi ${esc(c.name)}! Ready to learn something new?`}</div></div>
       <button class="btn primary big" data-a="practise">▶ Start today's practice</button>
       ${c.wk && c.wk.words && c.wk.words.length ? (() => { const sm = W.summary(pr, c.wk), when = W.whenText(c.wk, now()); return `<button class="btn big wkbtn" data-a="wk">📝 This week's spellings<span class="small">${sm.learnt} of ${sm.total} learnt${when ? ' · ' + when : ''}</span></button>`; })() : ''}
+      ${showTables(c, pr) ? (() => { const s = TB.summary(pr); return `<button class="btn big ttbtn" data-a="tables">✖ Times tables<span class="small">${s.known} of ${s.total} known${s.due ? ` · ${s.due} to practise` : ''}</span></button>`; })() : ''}
       <div class="statrow"><span class="stat">⭐ <b>${stars}</b> stars</span><span class="stat">🔥 <b>${streak}</b> day streak</span><span class="stat">🎁 <b>${Math.floor(stars / E.STICKER_EVERY)}</b> stickers</span></div>
       <h2>Pick a subject</h2><div class="tiles">${tiles}
       ${tests.length ? `<button class="tile" style="background:var(--c-tests)" data-a="tests"><span class="ic">✎</span><span><span class="nm">Practice tests</span><br><span class="lv">${tests.length} available</span></span></button>` : ''}
@@ -6434,7 +6581,7 @@ nvr.matrix5 :: See how the first shape changes into the second. | Did it turn, f
     if (s.i + 1 >= s.items.length) return finishSession();
     s.i++; s.tries = 0; s.st = {}; if (!maybeLesson()) render(); window.scrollTo(0, 0);
   };
-  A.quit = () => { const s = UI.ses; clearTimeout(s && s.adv); tts.stop(); if (s && s.kind === 'weekly') { if (s.mock) return confirmBox('Stop the practice test? Your score will not be saved.', () => go('wk'), () => {}); return s.answered ? wkFinish() : go('wk'); } if (s && s.kind === 'test') return confirmBox('Stop this test? It will not be saved.', () => { clearInterval(s.timer); go('tests'); }, () => {}); if (s && s.answered) finishSession(); else go('home'); };
+  A.quit = () => { const s = UI.ses; clearTimeout(s && s.adv); tts.stop(); if (s && s.kind === 'tables') return ttFinish(); if (s && s.kind === 'weekly') { if (s.mock) return confirmBox('Stop the practice test? Your score will not be saved.', () => go('wk'), () => {}); return s.answered ? wkFinish() : go('wk'); } if (s && s.kind === 'test') return confirmBox('Stop this test? It will not be saved.', () => { clearInterval(s.timer); go('tests'); }, () => {}); if (s && s.answered) finishSession(); else go('home'); };
   function finishSession() {
     const s = UI.ses, c = kid(), pr = prog(), t = now();
     const bonus = bonusOf(s), before = s.starsBefore;
@@ -6587,6 +6734,86 @@ nvr.matrix5 :: See how the first shape changes into the second. | Did it turn, f
       <p class="muted">${s.correct} out of ${s.answered} right first time.${sm ? (sm.learnt ? ` You know ${sm.learnt} of your ${sm.total} words now${sm.learnt === sm.total ? '. Amazing!' : '.'}` : ' Practise again tomorrow and your words will start turning into stars.') : ''}</p>${sticker}${backBtn}</div>`;
   };
 
+  /* ---------------- times tables trainer ---------------- */
+  const TB = TT.tables;
+  const showTables = (c, pr) => { const y = TT.childYear(c), m = (c.settings.subjects || {}).maths; return m !== false && (y >= 2 || Object.keys(pr.tt || {}).length > 0); };
+  // the grid: every fact twice (7 × 8 and 8 × 7), coloured by how well it is known
+  function ttGrid(pr, o) {
+    o = o || {};
+    const cell = (a, b) => { const st = TB.state(TB.rec(pr, TB.key(a, b))), nw = o.fresh && o.fresh.includes(TB.key(a, b)), t = `${a} × ${b}: ${{ new: 'not met yet', learning: 'learning', nearly: 'nearly there', slow: 'right, but slow', known: 'known' }[st]}`; return o.tap ? `<button class="tc ${st}${nw ? ' nw' : ''}" data-a="ttcell" data-x="${a}" data-y="${b}" aria-label="${t}">${st === 'new' ? '' : a * b}</button>` : `<span class="tc ${st}${nw ? ' nw' : ''}" title="${t}">${st === 'new' ? '' : a * b}</span>`; };
+    return `<div class="ttgrid"><span class="th">×</span>${TB.NUMS.map((n) => `<span class="th">${n}</span>`).join('')}${TB.NUMS.map((a) => `<span class="th">${a}</span>${TB.NUMS.map((b) => cell(a, b)).join('')}`).join('')}</div>
+      <p class="small muted legend center"><span class="tk known"></span> known <span class="tk slow"></span> right but slow <span class="tk nearly"></span> nearly there <span class="tk learning"></span> learning <span class="tk"></span> not met yet</p>`;
+  }
+  A.tables = () => { UI.ttTable = 0; go('tables'); };
+  VIEWS.tables = () => {
+    const c = kid(), pr = prog(), s = TB.summary(pr), sel = UI.ttTable || 0, y = TT.childYear(c), tip = UI.p && UI.p.tip;
+    const say = !Object.keys(pr.tt || {}).length ? "Let's see which facts you know already. Be as quick as you can!" : s.known === s.total ? 'You know them all! A quick round now and then keeps them sharp.' : `You know ${s.known} of ${s.total} facts.${s.due ? ` ${s.due} ${s.due === 1 ? 'is' : 'are'} ready to practise today.` : ''}`;
+    return `${top(back(), 'Times tables')}<div class="wrap"><div class="hero">${TT.S.pip('happy')}<div class="speech">${say}</div></div>
+      <button class="btn primary big col" data-a="ttstart">▶ ${sel ? `Practise the ${sel} times table` : 'Start a round'}<span class="small">about 3 minutes</span></button>
+      <div class="chips" role="group" aria-label="Choose a times table"><button class="chipb ${sel ? '' : 'on'}" data-a="ttpick" data-t="0">Mix</button>${TB.NUMS.map((t) => `<button class="chipb ${sel === t ? 'on' : ''}" data-a="ttpick" data-t="${t}">${t}${s.tables[t].known === s.tables[t].total ? ' ✓' : ''}</button>`).join('')}</div>
+      <div class="panel"><h3>Your times tables grid</h3>${ttGrid(pr, { tap: true })}${tip ? `<div class="howbox" id="tip"><b>${tip[0]} × ${tip[1]}</b>${stepList(TT.tableTip(tip[0], tip[1]))}</div>` : '<p class="center small muted">Tap a square to see how to work it out.</p>'}</div>
+      ${y >= 3 ? '<button class="btn" data-a="testintro" data-id="ttc">Try the times tables check: 25 questions, 6 seconds each</button>' : ''}</div>`;
+  };
+  A.ttpick = (el) => { UI.ttTable = Number(el.dataset.t); render(); };
+  A.ttcell = (el) => { const y = window.scrollY; UI.p = Object.assign({}, UI.p, { tip: [Number(el.dataset.x), Number(el.dataset.y)] }); render(); window.scrollTo(0, y); const t = document.getElementById('tip'); if (t && t.getBoundingClientRect().bottom > window.innerHeight) t.scrollIntoView({ block: 'end' }); };
+  A.ttstart = () => {
+    const c = kid(), pr = prog();
+    UI.ses = Object.assign(TB.start({ table: UI.ttTable || 0 }), { id: TT.uid(), kind: 'tables', r: TT.R(), start: now(), starsBefore: E.stars(pr), known0: TB.summary(pr).known, answered: 0, correct: 0, stars: 0, st: {}, won: [], year: TT.childYear(c) });
+    ttNext();
+  };
+  function ttNext() {
+    const s = UI.ses; if (!s || s.kind !== 'tables') return;
+    const q = TB.next(s, prog(), s.r, now());
+    if (!q) return ttFinish();
+    s.q = q; s.st = { shownAt: now() }; UI.view = 'ttplay'; render(); window.scrollTo(0, 0);
+    if (tts.ok && kid().settings.autoRead) tts.speak(q.form === 'x' ? `${q.a} times ${q.b}` : q.form === 'd' ? `${q.a * q.b} divided by ${q.a}` : `${q.a} times what makes ${q.a * q.b}?`);
+  }
+  VIEWS.ttplay = () => {
+    const s = UI.ses, q = s.q, st = s.st, fb = st.fb, big = q.text.replace('□', `<span class="ttans ${fb ? fb.k : ''}">${esc(st.v || (fb && fb.k === 'bad' ? q.answer : '')) || '&nbsp;'}</span>`);
+    const tag = q.why === 'again' ? 'One more time' : q.why === 'new' ? 'Do you know this one?' : 'Times tables';
+    return `<header class="top"><div class="in qtop"><button class="iconbtn" data-a="quit" aria-label="Stop">✕</button><div class="prog"><i style="width:${Math.min(100, pct(s.n - 1, s.max))}%"></i></div><span class="chip">⭐ ${s.stars}</span></div></header>
+      <div class="wrap"><div class="qcard tt"><span class="qtag" style="background:var(--c-maths)">${tag}</span><div class="ttq">${big}</div>
+      ${fb ? `<div class="fb ${fb.k}">${fb.h}</div>${fb.k === 'bad' ? '<div class="actions"><button class="btn primary big" data-a="ttgo">Next →</button></div>' : ''}` : `<div class="ttbar"><i style="animation-duration:${TB.limit(s.year)}s"></i></div><div class="keypad">${[1, 2, 3, 4, 5, 6, 7, 8, 9, '⌫', 0, '✓'].map((k) => `<button class="k ${k === '✓' ? 'ok' : ''}" data-a="ttkey" data-v="${k}" aria-label="${k === '✓' ? 'Check' : k === '⌫' ? 'Delete' : k}">${k}</button>`).join('')}</div>`}</div></div>`;
+  };
+  A.ttkey = (el) => {
+    const s = UI.ses, st = s && s.st, k = el.dataset.v; if (!st || st.fb || UI.view !== 'ttplay') return;
+    if (k === '✓') return st.v ? ttAnswer(Number(st.v)) : null;
+    st.v = k === '⌫' ? (st.v || '').slice(0, -1) : ((st.v || '') + k).slice(0, 3);
+    const a = document.querySelector('.ttans'); if (a) a.textContent = st.v || '\u00a0';
+  };
+  A.ttgo = () => ttNext();
+  function ttAnswer(v) {
+    const s = UI.ses, q = s.q, st = s.st, pr = prog(), ms = now() - st.shownAt, ok = v === q.answer;
+    const res = TB.result(s, pr, q, ok, ms > 45000 ? 45000 : ms, s.year, now());
+    s.answered++; if (ok) s.correct++;
+    if (ok && s.correct % 2 === 0) s.stars++;
+    if (res.known && !s.won.includes(q.k)) s.won.push(q.k);
+    const fact = q.form === 'x' ? `${q.a} × ${q.b} = ${q.a * q.b}` : q.form === 'd' ? `${q.a * q.b} ÷ ${q.a} = ${q.b}` : `${q.a} × ${q.b} = ${q.a * q.b}`;
+    if (ok) st.fb = { k: 'good', h: `<b class="fbh">${res.quick ? s.r.pick(['Yes!', 'Quick!', 'Spot on!', 'Got it!']) : 'Right! Can you get faster?'}</b>` };
+    else st.fb = { k: 'bad', h: `<b class="fbh">${fact}</b>${stepList(q.form === 'x' ? TT.tableTip(q.a, q.b) : [`Think: ${q.a} times what makes ${q.a * q.b}?`].concat(TT.tableTip(q.a, q.b)))}<p class="muted">You'll see this one again in a moment.</p>` };
+    ttSave(s, pr); render();
+    if (ok) { const my = s.n; s.adv = setTimeout(() => { if (UI.ses === s && UI.view === 'ttplay' && s.n === my) ttNext(); }, res.quick ? 550 : 1000); }
+    else if (tts.ok && kid().settings.autoRead) tts.speak(TT.tableTip(q.a, q.b).join(' ').replace(/×/g, 'times').replace(/=/g, 'is').replace(/−/g, 'take away'));
+  }
+  function ttSave(s, pr) {
+    const t = now();
+    E.saveSession(pr, { id: s.id, d: E.dayKey(s.start), t: s.start, u: t, ms: t - s.start, n: s.answered, c: s.correct, st: s.stars, subj: 'maths', lv: [], jp: [], tt: 1 });
+    St.saveProg(kid().id);
+  }
+  function ttFinish() {
+    const s = UI.ses, c = kid(), pr = prog(); clearTimeout(s.adv);
+    if (!s.answered) return go('tables');
+    ttSave(s, pr); s.credit = TB.creditSkills(pr, now()); St.saveProg(c.id); St.flush();
+    go('ttdone'); if (TB.summary(pr).known > s.known0) confetti();
+  }
+  VIEWS.ttdone = () => {
+    const s = UI.ses, pr = prog(), sm = TB.summary(pr), F = (k) => { const f = TB.byKey[k]; return `${f.a} × ${f.b} = ${f.a * f.b}`; }, weak = [...new Set(s.fresh)].filter((k) => !TB.known(TB.rec(pr, k)));
+    return `${top('', 'Round finished')}<div class="wrap"><div class="done">${TT.S.pip('happy')}<h1>${s.correct} out of ${s.answered}</h1><p class="muted">+${s.stars} star${s.stars === 1 ? '' : 's'} · you know ${sm.known} of ${sm.total} facts${sm.known > s.known0 ? `, ${sm.known - s.known0} more than before` : ''}</p></div>
+      ${weak.length ? `<div class="panel"><h3>Say these out loud three times</h3><div class="ttlist">${weak.map((k) => `<b>${F(k)}</b>`).join('')}</div></div>` : ''}
+      <div class="panel"><h3>Your grid</h3>${ttGrid(pr, { fresh: s.won.filter((k) => TB.known(TB.rec(pr, k))) })}</div>
+      <div class="actions"><button class="btn primary big" style="max-width:420px" data-a="ttstart">Another round</button><button class="btn" data-a="home">Home</button></div></div>`;
+  };
+
   /* ---------------- tests ---------------- */
   A.tests = () => go('tests');
   VIEWS.tests = () => {
@@ -6684,6 +6911,7 @@ nvr.matrix5 :: See how the first shape changes into the second. | Did it turn, f
     pr.tests.push(res);
     // what was missed comes back in practice; nothing asked here is asked again soon
     const answered = (j) => s.ans[j] != null && s.ans[j] !== '' && !(Array.isArray(s.ans[j]) && !s.ans[j].length);
+    if (t.id === 'ttc') s.items.forEach((it, j) => TB.fromQuestion(pr, it.q, { ok: review[j].ok, quick: true, light: false, year: 4 }, now()));
     const next = E.applyTest(pr, c, t.id, s.items.map((it, j) => ({ skillId: it.skillId, ok: review[j].ok, answered: answered(j) })), s.id, now());
     s.items.forEach((it, j) => { if (answered(j)) E.seen(pr, it); });
     St.saveProg(c.id); St.flush();
@@ -6781,6 +7009,7 @@ nvr.matrix5 :: See how the first shape changes into the second. | Did it turn, f
       <div class="panel"><h3>Recently levelled up</h3>${ups.length ? `<ul class="list">${ups.slice(0, 10).map((x) => `<li>⭐ ${esc(x.s.title)} <span class="muted">· ${fmtDate(x.m)}</span></li>`).join('')}</ul>` : '<p class="muted">Nothing yet in the last two weeks.</p>'}</div>
       <div class="panel"><h3>Subjects</h3><p class="small muted legend"><span class="dot m"></span> mastered <span class="dot p"></span> known from the level check <span class="dot l"></span> learning <span class="dot s"></span> finding it hard <span class="dot"></span> not started. "Mark as known" skips a skill; "Practise again" brings it back.</p>${subjHtml}</div>
       ${focusHtml}
+      ${showTables(c, pr) ? (() => { const s = TB.summary(pr), F = (f) => `${f.a} × ${f.b}`; return `<div class="panel"><h3>Times tables</h3><p>${s.known} of ${s.total} facts known: right, and within ${TB.limit(y)} seconds.</p>${ttGrid(pr)}${s.weak.length ? `<p class="small"><b>To practise:</b> ${s.weak.slice(0, 14).map(F).join(', ')}${s.weak.length > 14 ? '…' : ''}</p>` : ''}${s.slowList.length ? `<p class="small"><b>Right but slow:</b> ${s.slowList.slice(0, 14).map(F).join(', ')}${s.slowList.length > 14 ? '…' : ''}</p>` : ''}<p class="small muted">7 × 8 and 8 × 7 count as one fact. Three minutes a day works better than a long session. Schools test this in the summer term of Year 4.</p></div>`; })() : ''}
       <div class="panel"><h3>Practice tests and writing</h3>${tests.length ? `<ul class="list">${tests.map((t) => `<li><b>${esc((TT.testById[t.test] || {}).name || t.test)}</b>: ${t.score}/${t.max} (${pct(t.score, t.max)}%) <span class="muted">· ${fmtDate(t.t)}${t.lvl ? ` · level ${t.lvl}` : ''}</span></li>`).join('')}</ul>` : '<p class="muted">No tests yet.</p>'}
       ${pr.writing.length ? `<h4>Writing notes</h4><ul class="list">${pr.writing.slice(-5).reverse().map((w) => `<li>${w.score}/${w.of} · ${fmtDate(w.t)}${w.note ? ` · <i>${esc(w.note)}</i>` : ''}</li>`).join('')}</ul>` : ''}</div>`;
   }
@@ -6896,6 +7125,7 @@ nvr.matrix5 :: See how the first shape changes into the second. | Did it turn, f
     if (f) { if (el.tagName !== 'INPUT') e.preventDefault(); f(el, e); }
   });
   document.addEventListener('keydown', (e) => {
+    if (UI.view === 'ttplay') { const st = UI.ses.st; if (st.fb) { if (e.key === 'Enter' && st.fb.k === 'bad') { e.preventDefault(); A.ttgo(); } return; } const k = e.key === 'Backspace' ? '⌫' : e.key === 'Enter' ? '✓' : /^[0-9]$/.test(e.key) ? e.key : null; if (k) { e.preventDefault(); A.ttkey({ dataset: { v: k } }); } return; }
     if (UI.view !== 'play' && UI.view !== 'test' && UI.view !== 'wplay') return;
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
     const q = curQ(); if (!q) return;

@@ -161,6 +161,19 @@ svg.net { max-width: 100%; }
 .hole { fill: var(--card); }
 .pe { fill: none; stroke: #1b2340; stroke-width: 4; stroke-linecap: round; } .pk { fill: #1b2340; }
 
+/* times tables */
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; } .chipb { border: 2px solid var(--line); background: var(--card); color: var(--ink); border-radius: 99px; min-width: 48px; min-height: 48px; padding: 0 14px; font: 600 18px var(--fh); } .chipb.on { background: var(--c-maths); border-color: var(--c-maths); color: #fff; }
+.ttgrid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 3px; max-width: 560px; margin: 0 auto 8px; }
+.ttgrid .th { display: grid; place-items: center; font: 700 clamp(11px, 2.6vw, 16px) var(--fh); color: var(--muted); aspect-ratio: 1; }
+.tc { display: grid; place-items: center; aspect-ratio: 1; border-radius: 6px; border: 0; padding: 0; background: var(--soft); font: 600 clamp(9px, 2.5vw, 15px) var(--fh); color: #1b2340; min-width: 0; }
+.tc.known, .tk.known { background: #7fd6a0; } .tc.slow, .tk.slow { background: #ffd66b; } .tc.nearly, .tk.nearly { background: #bfe3ff; } .tc.learning, .tk.learning { background: #ffc3b8; } .tc.nw { outline: 3px solid var(--sun); }
+.tk { display: inline-block; width: 14px; height: 14px; border-radius: 4px; background: var(--soft); border: 1px solid var(--line); vertical-align: -2px; margin-left: 8px; }
+.qcard.tt { text-align: center; } .qcard.tt .qtag { margin-right: auto; } .ttq { font: 700 clamp(40px, 11vw, 64px) var(--fh); margin: 10px 0 14px; white-space: nowrap; }
+.ttans { display: inline-block; min-width: 1.9em; padding: 0 .15em; border-bottom: 5px solid var(--c-maths); } .ttans.good { color: var(--good, #0c8f4d); border-color: currentColor; } .ttans.bad { color: var(--coral); border-color: currentColor; }
+.ttbar { height: 8px; max-width: 340px; margin: 0 auto 16px; border-radius: 8px; background: var(--soft); overflow: hidden; } .ttbar i { display: block; height: 100%; width: 100%; background: var(--sun); transform-origin: left; animation: ttrun linear forwards; } @keyframes ttrun { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+.keypad .k.ok { background: var(--sun); color: #1b2340; } .qcard.tt .fb { text-align: left; } .ttlist { display: grid; gap: 8px; font: 700 28px var(--fh); text-align: center; }
+@media (prefers-reduced-motion: reduce) { .ttbar i { animation-timing-function: steps(6); } }
+
 /* passage */
 .passage { background: var(--soft); border-radius: 18px; padding: 16px 20px; margin: 0 0 16px; max-height: 46vh; overflow: auto; border-left: 6px solid var(--c-reading); }
 .passage h3 { margin-bottom: 4px; } .passage .kind { font-size: 14px; color: var(--muted); margin-bottom: 8px; text-transform: capitalize; }
@@ -315,8 +328,10 @@ svg.net { max-width: 100%; }
 
 /* weekly spellings */
 .field textarea { font-family: var(--fb); line-height: 1.5; resize: vertical; color: var(--ink); }
-.btn.wkbtn { margin-top: 12px; background: var(--c-spelling); color: #fff; flex-direction: column; gap: 2px; }
-.btn.wkbtn .small { font-family: var(--fb); font-size: 16px; font-weight: 400; opacity: .95; }
+.btn.wkbtn, .btn.ttbtn { margin-top: 12px; background: var(--c-spelling); color: #fff; flex-direction: column; gap: 2px; }
+.btn.ttbtn { background: var(--c-maths); }
+.btn.col { flex-direction: column; gap: 2px; } .btn.primary .small { display: block; font: 400 15px var(--fb); opacity: .8; }
+.btn.wkbtn .small, .btn.ttbtn .small { font-family: var(--fb); font-size: 16px; font-weight: 400; opacity: .95; }
 .wklist { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 10px; margin: 10px 0 24px; }
 .wkw { border: 2px solid var(--line); background: var(--card); color: var(--ink); border-radius: 14px; padding: 12px 14px; min-height: 56px; font: 600 22px var(--fb); display: flex; justify-content: space-between; align-items: center; gap: 6px; }
 .wkw.got { border-color: var(--good); background: var(--goodSoft); }
