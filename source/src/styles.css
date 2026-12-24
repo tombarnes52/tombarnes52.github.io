@@ -139,6 +139,14 @@ p.key { text-align: center; margin: 6px 0 0; }
 svg.nvr { width: 74px; height: 74px; background: var(--card); border: 2px solid var(--line); border-radius: 12px; }
 .nvrq { width: 74px; height: 74px; border: 3px dashed var(--muted2); border-radius: 12px; display: grid; place-items: center; font: 700 32px var(--fh); color: var(--muted); }
 .mirror { width: 0; height: 90px; border-left: 4px dashed var(--coral); margin: 0 6px; }
+.nvrrow.small svg.nvr, .nvrrow.small .nvrq { width: 56px; height: 56px; } .nvrrow.small { gap: 6px; }
+.nvrgrid { display: grid; gap: 6px; justify-content: center; } .nvrgrid svg.nvr, .nvrgrid .nvrq { width: 66px; height: 66px; border-radius: 8px; }
+.coded { display: grid; justify-items: center; gap: 2px; } .coded b { font: 700 20px var(--fh); letter-spacing: 3px; }
+.plus { font: 700 28px var(--fh); }
+svg .paper { fill: var(--card); stroke: var(--ink); stroke-width: 2; } svg .ghost { fill: none; stroke: var(--muted2); stroke-width: 1.5; stroke-dasharray: 3 3; } svg .foldl { stroke: var(--coral); stroke-width: 2.5; stroke-dasharray: 5 4; } svg .hole { fill: var(--ink); }
+svg .pf { fill: #f2a93b; stroke: var(--ink); stroke-width: 2; } svg .pe { fill: var(--card); stroke: var(--line); stroke-width: 1.5; }
+svg.cubes polygon { stroke: #5b3a08; stroke-width: 1.2; stroke-linejoin: round; } svg .ct { fill: #ffdf94; } svg .cl { fill: #f2a93b; } svg .cr { fill: #cf8420; } svg.cubes polygon.cg { fill: none; stroke: var(--muted2); stroke-width: 1; } svg .cf { font: 700 11px var(--fh); fill: var(--ink); }
+svg.net { max-width: 100%; }
 .matrix { display: grid; gap: 10px; justify-content: center; }
 .matrix > div { display: flex; align-items: center; gap: 10px; font: 700 28px var(--fh); }
 .s3d .p1 { fill: var(--sunSoft); } .s3d .p2 { fill: var(--sun); } .s3d .p3 { fill: #f4b400; }
@@ -156,6 +164,8 @@ svg.nvr { width: 74px; height: 74px; background: var(--card); border: 2px solid 
 /* passage */
 .passage { background: var(--soft); border-radius: 18px; padding: 16px 20px; margin: 0 0 16px; max-height: 46vh; overflow: auto; border-left: 6px solid var(--c-reading); }
 .passage h3 { margin-bottom: 4px; } .passage .kind { font-size: 14px; color: var(--muted); margin-bottom: 8px; text-transform: capitalize; }
+.pwrap { position: relative; } .pmore { position: absolute; left: 6px; right: 0; bottom: 0; padding: 26px 0 6px; text-align: center; font: 700 15px var(--fh); color: var(--c-reading); background: linear-gradient(transparent, var(--soft) 55%); border-radius: 0 0 18px 0; pointer-events: none; opacity: 0; transition: opacity .15s; } .pmore.on { opacity: 1; }
+.passage { position: relative; } .passage mark { background: #ffe58a; color: inherit; border-radius: 4px; padding: 1px 2px; }
 .passage p { font-size: 19px; line-height: 1.6; margin: 0 0 .6em; }
 .passage.poem p { margin: 0; }
 

@@ -39,7 +39,7 @@
   };
   St.flush = function () { clearTimeout(saveT); ls.set(KEY, JSON.stringify(St.data)); St.pushNow && St.pushNow(); };
   St.saveFamily = function () { St.data.family.u = Date.now(); St.dirty.family = true; St.persist(); St.schedulePush(); };
-  St.prog = function (id) { if (!St.data.prog[id]) St.data.prog[id] = E.newProgress(); return St.data.prog[id]; };
+  St.prog = function (id) { if (!St.data.prog[id]) St.data.prog[id] = E.newProgress(); if (!St.data.prog[id].fx) E.repair(St.data.prog[id]); return St.data.prog[id]; };
   St.saveProg = function (id) { St.dirty.kids.add(id); St.persist(); St.schedulePush(); };
   St.child = (id) => St.data.family.children.find((c) => c.id === id);
   St.saveChild = function (c) { c.u = Date.now(); St.saveFamily(); };

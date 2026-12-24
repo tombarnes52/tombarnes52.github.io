@@ -46,7 +46,7 @@
     }
     return Q.mc(r, { prompt: 'Which pair makes one real word?', correct: `${a} + ${b}`, wrong, n: 4, cls: 'words', hint: 'Say each pair together as one word. Which one is a real word?', explain: `${a} + ${b} = ${a + b}` });
   } });
-  const ANA = [['Hot', 'cold', 'up', 'down', 3], ['Puppy', 'dog', 'kitten', 'cat', 3], ['Bird', 'nest', 'bee', 'hive', 3], ['Glove', 'hand', 'sock', 'foot', 3], ['Day', 'night', 'summer', 'winter', 3], ['Teacher', 'school', 'doctor', 'hospital', 3], ['Pen', 'write', 'knife', 'cut', 3], ['Ear', 'hear', 'eye', 'see', 3], ['Finger', 'hand', 'toe', 'foot', 3], ['Monday', 'Tuesday', 'March', 'April', 3], ['Cow', 'moo', 'duck', 'quack', 3], ['Fish', 'swim', 'bird', 'fly', 3], ['Big', 'bigger', 'small', 'smaller', 3], ['Lamb', 'sheep', 'calf', 'cow', 4], ['Paris', 'France', 'Rome', 'Italy', 4], ['One', 'first', 'three', 'third', 4], ['Wool', 'sheep', 'milk', 'cow', 4], ['Painter', 'brush', 'writer', 'pen', 4], ['Flock', 'sheep', 'swarm', 'bees', 5], ['Author', 'book', 'composer', 'music', 5], ['Cub', 'bear', 'joey', 'kangaroo', 5], ['Shoal', 'fish', 'pack', 'wolves', 5], ['Ancient', 'modern', 'shallow', 'deep', 5], ['Cautious', 'careful', 'rapid', 'fast', 5]];
+  const ANA = [['Hot', 'cold', 'up', 'down', 3], ['Puppy', 'dog', 'kitten', 'cat', 3], ['Bird', 'nest', 'bee', 'hive', 3], ['Glove', 'hand', 'sock', 'foot', 3], ['Day', 'night', 'summer', 'winter', 3], ['Teacher', 'school', 'doctor', 'hospital', 3], ['Pen', 'write', 'knife', 'cut', 3], ['Ear', 'hear', 'eye', 'see', 3], ['Finger', 'hand', 'toe', 'foot', 3], ['Monday', 'Tuesday', 'March', 'April', 3], ['Cow', 'moo', 'duck', 'quack', 3], ['Fish', 'swim', 'bird', 'fly', 3], ['Big', 'bigger', 'small', 'smaller', 3], ['Lamb', 'sheep', 'calf', 'cow', 4], ['Paris', 'France', 'Rome', 'Italy', 4], ['One', 'first', 'three', 'third', 4], ['Wool', 'sheep', 'milk', 'cow', 4], ['Painter', 'brush', 'writer', 'pen', 4], ['Flock', 'sheep', 'swarm', 'bees', 5], ['Author', 'book', 'composer', 'music', 5], ['Cub', 'bear', 'joey', 'kangaroo', 5], ['Shoal', 'fish', 'pack', 'wolves', 5], ['Ancient', 'modern', 'shallow', 'deep', 5], ['Cautious', 'careful', 'rapid', 'fast', 5]].concat(TT.MORE.ANA);
   const anaGen = (maxY) => (r) => {
     const list = ANA.filter((x) => x[4] <= maxY), [a, b, c, d] = r.pick(list);
     const pool = [...new Set(ANA.map((x) => x[3]).concat(ANA.map((x) => x[1])))].filter((x) => x !== d && x !== b);
@@ -71,10 +71,10 @@
   };
   add({ id: 'vr.logic3', strand: WR, y: 3, title: 'Logic puzzles', gen: logicGen(3) });
   add({ id: 'vr.analogy4', strand: WR, y: 4, title: 'Harder word links', gen: anaGen(4) });
-  const HIDDEN = [['We must open the gate.', 'stop'], ['The crow nested high.', 'crown'], ['Put the cup on the shelf.', 'upon'], ['I saw Pete arrive.', 'tear'], ['Has Sam ever won?', 'same'], ['The bear thought hard.', 'earth'], ['The film ended late.', 'mend'], ['Will you go at once?', 'goat'], ['I hope nobody saw.', 'open'], ['The car toy is red.', 'cart'], ['Lift the arm up.', 'hear'], ['Our dog swims well.', 'dogs']];
+  const HIDDEN = [['We must open the gate.', 'stop'], ['The crow nested high.', 'crown'], ['Put the cup on the shelf.', 'upon'], ['I saw Pete arrive.', 'tear'], ['Has Sam ever won?', 'same'], ['The bear thought hard.', 'earth'], ['The film ended late.', 'mend'], ['Will you go at once?', 'goat'], ['I hope nobody saw.', 'open'], ['The car toy is red.', 'cart'], ['Lift the arm up.', 'hear'], ['Our dog swims well.', 'dogs']].concat(TT.MORE.HIDDEN);
   add({ id: 'vr.hidden4', strand: WR, y: 4, title: 'Hidden words', gen: (r) => {
     const [s, w] = r.pick(HIDDEN), joined = s.toLowerCase().replace(/[^a-z]/g, '');
-    const wrong = HIDDEN.map((x) => x[1]).concat(['ship', 'lamp', 'frog', 'kite', 'nest', 'bird', 'rope', 'song']).filter((x) => !joined.includes(x));
+    const wrong = HIDDEN.map((x) => x[1]).concat(['ship', 'lamb', 'frog', 'kite', 'nest', 'bird', 'rope', 'song']).filter((x) => !joined.includes(x));
     return Q.mc(r, { prompt: 'A word is hidden across the end of one word and the start of the next. Which word is it?', sub: s, correct: w, wrong: r.sample(wrong, 3), n: 4, cls: 'words', hint: 'Run your finger along the letters, ignoring the spaces.', explain: `"${w}" is hidden in the sentence.` });
   } });
   const SMALL = 'cat bat hat mat rat sat pat can man pan fan van cap map tap nap pen hen ten men bed red led net pet wet jet pin tin bin fin win sit bit hit kit pit dog log fog hog box fox cot dot hot pot top mop hop cup pup bus sun run fun gun bun cut hut nut rug mug hug bug jug arm ear eye egg ant owl oak elk ink'.split(' ');
@@ -94,15 +94,16 @@
     }
     return null;
   } });
-  const MOVE = [['hear', 'tan', 'h', 'ear', 'than'], ['plant', 'pan', 'l', 'pant', 'plan'], ['stray', 'ear', 's', 'tray', 'ears'], ['chair', 'hat', 'c', 'hair', 'chat'], ['brush', 'rim', 'b', 'rush', 'brim'], ['clamp', 'cot', 'l', 'camp', 'clot'], ['snail', 'fat', 's', 'nail', 'fast'], ['bread', 'fog', 'r', 'bead', 'frog'], ['coast', 'pin', 'a', 'cost', 'pain'], ['spine', 'cat', 's', 'pine', 'cast']];
+  const MOVE = [['hear', 'tan', 'h', 'ear', 'than'], ['plant', 'pan', 'l', 'pant', 'plan'], ['stray', 'ear', 's', 'tray', 'ears'], ['chair', 'hat', 'c', 'hair', 'chat'], ['brush', 'rim', 'b', 'rush', 'brim'], ['clamp', 'cot', 'l', 'camp', 'clot'], ['snail', 'fat', 's', 'nail', 'fast'], ['bread', 'fog', 'r', 'bead', 'frog'], ['coast', 'pin', 'a', 'cost', 'pain'], ['spine', 'cat', 's', 'pine', 'cast']].concat(TT.MORE.MOVE);
   add({ id: 'vr.move5', strand: WR, y: 5, title: 'Moving a letter', gen: (r) => {
     const [a, b, L, a2, b2] = r.pick(MOVE);
     return Q.mc(r, { prompt: 'Move one letter from the first word to the second word to make two new words. Which letter moves?', big: `${a.toUpperCase()}    ${b.toUpperCase()}`, correct: L.toUpperCase(), wrong: [...new Set(a.split('').filter((x) => x !== L))].map((x) => x.toUpperCase()), n: 4, cls: 'words', hint: 'Take each letter out of the first word. Is what is left still a word?', explain: `${a} → ${a2}, ${b} → ${b2}` });
   } });
-  const CLOSE = ['happy glad', 'big large', 'quick fast', 'begin start', 'shut close', 'angry cross', 'tired weary', 'brave bold', 'hide conceal', 'calm tranquil', 'empty vacant', 'weak feeble', 'rich wealthy', 'shy timid', 'old ancient', 'strange odd', 'fix repair', 'choose select', 'buy purchase', 'end finish'].map((x) => x.split(' '));
+  const CLOSE = ['happy glad', 'big large', 'quick fast', 'begin start', 'shut close', 'angry cross', 'tired weary', 'brave bold', 'hide conceal', 'calm tranquil', 'empty vacant', 'weak feeble', 'rich wealthy', 'shy timid', 'old ancient', 'strange odd', 'fix repair', 'choose select', 'buy purchase', 'end finish'].map((x) => x.split(' ')).concat(TT.MORE.CLOSE);
   add({ id: 'vr.closest5', strand: WR, y: 5, title: 'Closest in meaning', gen: (r) => {
-    const [t, x, y] = r.sample(CLOSE, 3);
-    const g1 = r.shuffle([t[0], x[0], y[1]]), g2 = r.shuffle([t[1], r.pick(CLOSE.filter((p) => p !== t && p !== x && p !== y))[0], r.pick(CLOSE.filter((p) => p !== t && p !== x && p !== y))[1]]);
+    const [t, x, y] = r.sample(CLOSE, 3), nr = (p, q) => p.some((m) => q.some((n) => TT.nearWords(m, n)));
+    if (nr(t, x) || nr(t, y) || nr(x, y)) return null;
+    const g1 = r.shuffle([t[0], x[0], y[1]]), g2 = r.shuffle([t[1], r.pick(CLOSE.filter((p) => ![t, x, y].some((q) => nr(p, q))))[0], r.pick(CLOSE.filter((p) => ![t, x, y].some((q) => nr(p, q))))[1]]);
     const pairs = []; g1.forEach((a) => g2.forEach((b) => pairs.push(`${a} – ${b}`)));
     const correct = `${t[0]} – ${t[1]}`;
     const ok = (s) => { const [a, b] = s.split(' – '); return CLOSE.some((p) => (p[0] === a && p[1] === b) || (p[1] === a && p[0] === b)); };

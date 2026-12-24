@@ -13,6 +13,7 @@ This repository is the live site for a family's home tutoring app, served by Git
   - `load.js` loads the source in a VM.
   - `gen.js` exercises every question generator (env `N`, `ONLY`).
   - `sim.js` simulates three children through the levelling.
+  - `levels.js` checks children settle at their real level and one wobble only steps back one skill.
   - `sync.js` tests the merge logic; `cloud.js` runs the real store code against a stand-in Firestore (save, retry, delete, restore).
   - `teach.js` checks the lessons and worked solutions.
   - `weekly.js` tests the weekly school spelling lists.
@@ -22,7 +23,11 @@ This repository is the live site for a family's home tutoring app, served by Git
 Skills are registered with `TT.skill({id, subj, strand, y, title, gen})` in the subject files.
 - Keep ids stable: progress is stored against them.
 - Add new skills at the right year `y` within an existing strand, so levelling picks them up automatically.
-- Reading passages live in `TT.PASSAGES` (reading.js) and must be original writing.
+- Reading passages live in `passages.js` (and the first set in `reading.js`) and must be original writing. Each question ends with the exact words from the text that prove the answer; they are shown after a mistake, and `test/teach.js` checks they are really there. Check the facts in information passages.
+- `banks.js` holds extra items for the grammar, spelling, vocabulary and word-puzzle lists, in the same shape as the lists they are added to. Wrong answers must be clearly wrong: `NEAR` in reading.js lists words too close in meaning to be offered together.
+- `shapes.js` holds the shape puzzles in the strand "Shape puzzles". `TT.NVR_STRANDS` lists every non-verbal strand.
+- A new kind of skill should go in a new strand. A new low-year skill in an existing strand pulls every child's level in that strand back to it.
+- `E.buildSession` puts in a reading passage every couple of days (`prog.lp`).
 
 ## Teaching
 - `lessons.js`: a short how-to for every skill id (`id :: step | step | step`). A new skill needs a line here; `test/teach.js` fails without one.
@@ -43,7 +48,7 @@ Skills are registered with `TT.skill({id, subj, strand, y, title, gen})` in the 
 ```
 cd source
 FIREBASE_JSON="$(cat firebase.json)" OUT=.. node build.js
-node test/gen.js && node test/sim.js && node test/sync.js && node test/cloud.js && node test/weekly.js && node test/teach.js
+node test/gen.js && node test/levels.js && node test/sync.js && node test/cloud.js && node test/weekly.js && node test/teach.js
 cd .. && git add -A && git commit -m "..." && git push origin main
 ```
 Pages republishes within a minute or two. Families' progress lives in Firestore and in each device's localStorage (`tutor.v1`), not in this repo, so deploys never touch it.

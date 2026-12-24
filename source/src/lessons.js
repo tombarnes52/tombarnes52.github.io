@@ -271,6 +271,19 @@ vr.code4 :: Compare the first letter with its code letter. | How many steps alon
 vr.numcode5 :: A = 1, B = 2, and so on up to Z = 26. | Write the number above each letter. | Add them up.
 vr.pairs5 :: Look at the first letters only and find their jump. | Then look at the second letters only. | Put the two answers together.
 vr.equation5 :: Swap each letter for its number. | Work out the sum. | Find which letter has that number.
+nvr.pattern2 :: Say what you see, one at a time. | Find the part that repeats. | Start the part again to see what comes next.
+nvr.belong2 :: Find one thing that is the same about all three. | It could be the shape, the size, the shading or what is in the middle. | Pick the one that shares it.
+nvr.grid3 :: Look at the top row. | What changes from left to right? | Make the same change to the bottom shape.
+nvr.code3 :: Find two pictures that share a letter. | See what else they share: that is what the letter means. | Work out each letter of the new code in turn.
+nvr.grid4 :: Look along the rows. What stays the same? | Look down the columns. What stays the same? | The missing picture must fit its row and its column.
+nvr.cubes4 :: Look at the stacks one at a time. | Count how tall each stack is, with the hidden cubes underneath. | Add the stacks together.
+nvr.combine4 :: Slide one picture on top of the other in your head. | Every line stays where it is. | Check that nothing is missing and nothing is extra.
+nvr.code5 :: Each letter stands for one thing: the shape, the shading or the size. | Compare two pictures that differ in only one way. | The letter that changes stands for that thing.
+nvr.fold5 :: The fold line works like a mirror. | Each hole gets a partner on the other side, the same distance from the fold. | If it was folded twice, unfold it one step at a time.
+nvr.nets5 :: Choose one square to be the bottom. | Fold the others up in your head. | Every square must land on a different side.
+nvr.plan5 :: Imagine you are a bird looking straight down. | You see one square for each stack. | How tall a stack is makes no difference.
+nvr.grid6 :: Look at one thing at a time: shape, then shading, then the extra detail. | See which ones each row has. | The last box has whatever its row is missing.
+nvr.opposite6 :: Faces that touch on the net are never opposite. | In a straight line, opposite faces are two squares apart. | For the rest, fold it up in your head.
 nvr.seq3 :: Look at one thing at a time: shape, turn, shading, dots. | What changes from one picture to the next? | Make the same change to the last one.
 nvr.odd3 :: Look at one thing at a time: shape, size, shading, which way it faces. | Find what most of them share. | The odd one out breaks that rule.
 nvr.reflect4 :: A reflection is flipped, like in a mirror. | Parts near the mirror line stay near it. | Parts far away stay far away, on the other side.

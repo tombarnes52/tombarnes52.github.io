@@ -45,7 +45,7 @@
     return Math.min(y, 6);
   };
 
-  E.newProgress = () => ({ sk: {}, sessions: [], tests: [], writing: [], plS: {}, ev: [], snap: [], ck: {}, v: 1 });
+  E.newProgress = () => ({ sk: {}, sessions: [], tests: [], writing: [], plS: {}, ev: [], snap: [], ck: {}, v: 1, fx: 1 });
   E.rec = (prog, id) => prog.sk[id];
   E.isM = (rec) => !!rec && rec.s === 'M';
 
@@ -126,7 +126,7 @@
     }
     const h = rec.h;
     const last = h.slice(-10), sum = last.reduce((a, b) => a + b, 0);
-    const fast = rec.n >= 3 && rec.n <= 5 && h.length >= 3 && h.slice(-3).every((x) => x >= 1) && !rec.wasStruggle;
+    const fast = h.length >= 3 && h.length <= 5 && h.slice(-3).every((x) => x >= 1) && !rec.wasStruggle;
     if (fast || (sum >= 8 && rec.ss >= 2)) {
       const fl = E.fluent(skillId, rec, allow);
       if (fl === false) { if (!rec.slow) { rec.slow = now; E.log(prog, 'slow', skillId, null, now); ev.slow = skillId; } return ev; }
@@ -137,7 +137,7 @@
       return ev;
     }
     // struggling? step back one skill in the strand
-    if (rec.n >= 6) {
+    if (h.length >= 6) { // six answers since it was last stepped back or started, not six ever
       const l6 = h.slice(-6), mean = l6.reduce((a, b) => a + b, 0) / 6;
       if (mean < 0.45 && (!rec.strug || now - rec.strug > DAY / 2)) {
         rec.strug = now; rec.wasStruggle = true;
@@ -147,7 +147,7 @@
           if (i > 0) {
             const prev = strand.skills[i - 1];
             const pr = prog.sk[prev.id];
-            if (E.isM(pr)) { pr.s = 'L'; pr.h = []; pr.pl = false; ev.stepBack = prev.id; E.log(prog, 'back', prev.id, { from: skillId }, now); }
+            if (E.isM(pr)) { pr.s = 'L'; pr.h = []; pr.pl = false; pr.t = now; ev.stepBack = prev.id; E.log(prog, 'back', prev.id, { from: skillId }, now); }
           }
         }
         ev.struggle = skillId;
@@ -155,6 +155,28 @@
       }
     }
     return ev;
+  };
+
+  /* An older version could step a child back again after one right answer, so levels slid down.
+     This undoes those extra steps once: a step back from a skill that had itself just been stepped back. */
+  E.repair = function (prog, now) {
+    if (prog.fx) return 0;
+    prog.fx = 1; now = now || Date.now();
+    const ev = (prog.ev || []).slice().sort((a, b) => a.t - b.t), open = {}, wrong = [];
+    let n = 0;
+    for (const e of ev) {
+      const from = e.k === 'back' ? e.from : e.k === 'hard' ? e.s : null;
+      if (from && open[from]) wrong.push(e);
+      if (e.k === 'back' || e.k === 'down') open[e.s] = 1;
+      if (e.k === 'up' || e.k === 'jump') delete open[e.s];
+    }
+    for (const e of wrong) {
+      const f = prog.sk[e.k === 'back' ? e.from : e.s], p = prog.sk[e.s];
+      if (f) { f.strug = 0; f.wasStruggle = false; }
+      if (e.k === 'back' && p && p.s === 'L' && !ev.some((x) => x.k === 'up' && x.s === e.s && x.t > e.t)) { Object.assign(p, { s: 'M', rv: 0, miss: 0, strug: 0, due: now + DAY, t: now }); n++; }
+      e.k = 'void'; e.u = now;
+    }
+    return n;
   };
 
   /* placement: put the frontier of a strand at index idx (earlier skills count as known) */
@@ -298,6 +320,17 @@
     for (const d of due.slice(0, nRev)) { const q = E.fresh(d.s, r, ctx, prog, used); if (q && !q._rep) reviews.push(...asItems(q, { skillId: d.s.id, mode: 'review', subj: d.s.subj, gk: gk++ })); }
     left -= reviews.length;
 
+    // 2b. a reading passage every couple of days (from the child's current reading level)
+    const passage = [];
+    if (!opts.subj && subjects.includes('reading') && left >= 6 && now - (prog.lp || 0) > 1.4 * DAY) {
+      const st = E.strandsCached('reading').find((x) => x.skills.some((s) => s.passages));
+      if (st && prog.plS['reading|' + st.name]) {
+        const f = E.frontier(prog, st), skill = f ? f.skill : st.skills[st.skills.length - 1];
+        if (skill.passages && skill.y <= year + 2) { const q = E.fresh(skill, r, ctx, prog, used); if (q && !q._rep) passage.push(...asItems(q, { skillId: skill.id, mode: 'learn', subj: 'reading', gk: gk++ })); }
+      }
+      left -= passage.length;
+    }
+
     // 3. learning at the frontier
     const W = E.weights(year);
     const cands = [];
@@ -307,7 +340,7 @@
         if (!prog.plS[subj + '|' + strand.name]) continue;
         const f = E.frontier(prog, strand);
         if (!f) continue;
-        if (f.skill.y > year + 2) continue;
+        if (f.skill.y > year + 2 || (passage.length && f.skill.passages)) continue;
         const rec = prog.sk[f.skill.id];
         let w = (opts.subj ? 1 : W[subj] || 0.1) / strands.length;
         w *= 1 + 0.6 * Math.max(0, year - f.skill.y);
@@ -343,6 +376,7 @@
     const blocks = [];
     const toBlocks = (list) => { const out = []; for (const it of list) { if (it.grp && out.length && out[out.length - 1][0].grp === it.grp) out[out.length - 1].push(it); else out.push([it]); } return out; };
     const lb = toBlocks(learn), rb = toBlocks(reviews);
+    if (passage.length) lb.splice(Math.ceil(lb.length / 2), 0, passage);
     let li = 0;
     rb.forEach((b) => { const at = Math.min(lb.length, li + 1 + Math.floor(r.f() * 3)); lb.splice(at, 0, b); li = at + 1; });
     for (const b of lb) blocks.push(...b);
@@ -357,6 +391,7 @@
   E.answer = function (prog, item, score, sid, now, ms, allow) {
     const ev = answer1(prog, item, score, sid, now, ms, allow);
     E.seen(prog, item);
+    if (item.q && item.q.passage) prog.lp = Math.max(prog.lp || 0, now || Date.now());
     return ev;
   };
   function answer1(prog, item, score, sid, now, ms, allow) {
@@ -549,6 +584,7 @@
   };
   /* merge two progress objects (sync) */
   E.mergeProgress = function (a, b) {
+    if (a) E.repair(a); if (b) E.repair(b);
     if (!a) return b; if (!b) return a;
     // a reset on one device wins: anything from before it is dropped from the other copy
     const r0 = Math.max(a.r0 || 0, b.r0 || 0);
@@ -569,6 +605,7 @@
     out.snap = uni(a.snap, b.snap);
     if (a.wa || b.wa) { out.wa = uni(a.wa, b.wa); if (out.wa.length > 3000) out.wa = out.wa.slice(-3000); }
     if (a.les || b.les) { out.les = {}; for (const k of new Set(Object.keys(a.les || {}).concat(Object.keys(b.les || {})))) out.les[k] = Math.max((a.les || {})[k] || 0, (b.les || {})[k] || 0); }
+    if (a.lp || b.lp) out.lp = Math.max(a.lp || 0, b.lp || 0);
     out.ck = {};
     for (const k of new Set(Object.keys(a.ck || {}).concat(Object.keys(b.ck || {})))) out.ck[k] = Math.max((a.ck || {})[k] || 0, (b.ck || {})[k] || 0);
     if (out.sessions.length > 2000) out.sessions = out.sessions.slice(-2000);

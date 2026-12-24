@@ -304,7 +304,11 @@
   };
   function qBody(q, withPassage) {
     let h = '';
-    if (q.passage && withPassage) h += `<div class="passage ${q.passage.kind === 'poem' ? 'poem' : ''}"><h3>${esc(q.passage.title)}</h3><div class="kind">${esc(q.passage.kind)}</div>${q.passage.text.split('\n').map((l) => `<p>${esc(l)}</p>`).join('')}</div>`;
+    if (q.passage && withPassage) {
+      // after a mistake, the words that prove the answer are marked in the passage itself
+      const st = UI.ses && UI.ses.st, look = st && st.fb && st.fb.k === 'bad' && q.look ? esc(q.look) : '';
+      h += `<div class="pwrap"><div class="passage ${q.passage.kind === 'poem' ? 'poem' : ''}" data-title="${esc(q.passage.title)}" tabindex="0"><h3>${esc(q.passage.title)}</h3><div class="kind">${esc(q.passage.kind)}</div>${q.passage.text.split('\n').map((l) => { const e = esc(l); return `<p>${look && e.includes(look) ? e.replace(look, () => `<mark>${look}</mark>`) : e}</p>`; }).join('')}</div><div class="pmore" aria-hidden="true">More below ▼</div></div>`;
+    }
     const sayBtn = tts.ok ? `<button class="say" data-a="say" aria-label="Read it to me">🔊</button>` : '';
     let pr = q.ph || esc(q.prompt || '');
     if (!q.ph && q.big && q.prompt) { const b = String(q.big); if (q.prompt.trim() === b.trim()) pr = q.type === 'number' ? 'What number goes in the box?' : 'Look carefully.'; else if (q.prompt.includes(b)) pr = esc(q.prompt.replace(b, '').replace(/\s+([?.:])/g, '$1').trim()); }
@@ -391,7 +395,17 @@
       <div class="wrap"><div class="qcard">${qTag(it)}${s.placing && s.i === 0 ? '<div class="banner blue">Let\'s find your level! Some questions might be easy and some tricky. Just do your best.</div>' : s.checking && s.i === 0 ? '<div class="banner blue">Check-in time! A few harder questions to see if you\'re ready to jump ahead. Just do your best.</div>' : ''}${qBody(q, true)}<div id="aa">${answerArea(q, st)}</div>${canHelp && !st.how ? '<p class="center"><button class="link" data-a="how">💡 Show me how</button></p>' : ''}${canHelp && st.how ? `<div class="howbox"><h3>How to do it</h3>${stepList(TT.LESSONS[it.skillId])}</div>` : ''}${fb}
       ${st.next ? `<div class="actions"><button class="btn primary big" data-a="next">Next →</button></div>` : ''}</div></div>`;
   };
+  /* a passage box: keeps its place between questions, shows when there is more to read, and jumps to the proof */
+  function passageBox() {
+    const el = document.querySelector('.passage'); if (!el) return;
+    const t = el.dataset.title, m = el.querySelector('mark'), more = el.parentNode.querySelector('.pmore');
+    if (!UI.pscroll || UI.pscroll.t !== t) UI.pscroll = { t, y: 0 };
+    if (m) el.scrollTop = Math.max(0, m.offsetTop - 60); else el.scrollTop = UI.pscroll.y;
+    const upd = () => { UI.pscroll.y = el.scrollTop; if (more) more.classList.toggle('on', el.scrollHeight - el.scrollTop - el.clientHeight > 24); };
+    el.onscroll = upd; upd();
+  }
   AFTER.play = () => {
+    passageBox();
     const s = UI.ses, it = s.items[s.i], q = it.q, c = kid();
     if (!s.st.shownAt) s.st.shownAt = now();
     if (!s.st.spoken) { s.st.spoken = true; if (tts.ok && (q.speak || (c.settings.autoRead && q.type !== 'read'))) tts.speak(q.say || plain(q.ph) || q.prompt); }
@@ -455,9 +469,9 @@
       const sk = TT.skillById[it.skillId], work = TT.working(it.skillId, q), how = TT.LESSONS[it.skillId];
       const given = q.type === 'choice' ? (q.options.find((o) => o.k === resp) || {}).t || '' : typeof resp === 'string' ? resp : '';
       const spelt = /\.(cew|list|days)/.test(it.skillId) && !/ /.test(ans) && given && TT.normText(given) !== TT.normText(ans) ? W.diff(given, ans) : null;
-      const body = work ? stepList(work, 'work') : `${q.explain && !/^(The answer is|It is spelt)/.test(q.explain) ? `<p>${esc(q.explain)}</p>` : ''}${q.look ? `<p class="look">Look back here: <q>${esc(q.look)}</q></p>` : ''}${how && !q.look ? `<p class="howt">Remember:</p>${stepList(how)}` : ''}`;
+      const body = work ? stepList(work, 'work') : `${q.explain && !/^(The answer is|Answer:|It is spelt)/.test(q.explain) ? `<p>${esc(q.explain)}</p>` : ''}${q.look ? `<p class="look">Look back here: <q>${esc(q.look)}</q></p>` : ''}${how && !q.look ? `<p class="howt">Remember:</p>${stepList(how)}` : ''}`;
       const again = E.another(s, prog(), s.r, s.ctx);
-      st.fb = { k: 'bad', h: `<b class="fbh">The answer is ${pic ? 'the one in green' : spelt ? `<span class="wkans">${spelt.map((x) => (x.ok ? esc(x.ch) : `<mark>${esc(x.ch)}</mark>`)).join('')}</span>` : esc(ans)}.</b>${body}${again ? '<p class="muted">You\'ll get another one like this in a moment.</p>' : ''}`,
+      st.fb = { k: 'bad', h: `<b class="fbh">The answer is${/ /.test(ans) && /^[A-Z]/.test(ans) && !pic ? ':' : ''} ${pic ? 'the one in green' : spelt ? `<span class="wkans">${spelt.map((x) => (x.ok ? esc(x.ch) : `<mark>${esc(x.ch)}</mark>`)).join('')}</span>` : / /.test(ans) && /^[A-Z]/.test(ans) ? `<br>${esc(ans)}` : esc(ans)}${/[.!?]$/.test(ans) ? '' : '.'}</b>${body}${again ? '<p class="muted">You\'ll get another one like this in a moment.</p>' : ''}`,
         say: `The answer is ${pic ? 'the one in green' : ans}. ` + (work || [q.explain && !/^(The answer is|Answer:|It is spelt)/.test(q.explain) ? q.explain : ''].concat(q.look ? ['Look back here: ' + q.look] : how || [])).filter(Boolean).join(' ') };
     }
     st.next = true;
@@ -684,7 +698,7 @@
       ${t.style === 'paper' ? `<div class="actions"><button class="btn" data-a="tprev" ${s.i === 0 ? 'disabled' : ''}>← Back</button><button class="btn blue" data-a="tnext">${s.i + 1 === s.items.length ? 'Review' : 'Next →'}</button></div>${nav}<div class="actions"><button class="btn primary" data-a="tfinish">Finish test</button></div>` : ''}
       ${t.style === 'adaptive' && st.sel ? '<div class="actions"><button class="btn primary big" data-a="tconfirm">Next →</button></div>' : ''}</div></div>`;
   };
-  AFTER.test = () => { testTick(); AFTER.play2(); };
+  AFTER.test = () => { testTick(); passageBox(); AFTER.play2(); };
   AFTER.play2 = () => { const ti = document.getElementById('ti'); if (ti) { ti.focus(); ti.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); A.tcheck(); } }; } };
   function testChoose(k) {
     const s = UI.ses; s.st.sel = k;
