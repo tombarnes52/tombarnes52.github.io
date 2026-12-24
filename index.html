@@ -192,6 +192,8 @@ svg.net { max-width: 100%; }
 .keypad .k.ok { background: var(--sun); color: #1b2340; } .qcard.tt .fb { text-align: left; } .ttlist { display: grid; gap: 8px; font: 700 28px var(--fh); text-align: center; }
 @media (prefers-reduced-motion: reduce) { .ttbar i { animation-timing-function: steps(6); } }
 
+.passage.full { max-height: none; } .wq { font-size: 19px; line-height: 1.5; padding-left: 28px; } .wq li { margin: 10px 0; } .wmk { border-top: 1px solid var(--line); padding: 12px 0; } .wmk p { margin: 6px 0; }
+.qnav button.done { padding: 0; margin: 0; }
 /* passage */
 .passage { background: var(--soft); border-radius: 18px; padding: 16px 20px; margin: 0 0 16px; max-height: 46vh; overflow: auto; border-left: 6px solid var(--c-reading); }
 .passage h3 { margin-bottom: 4px; } .passage .kind { font-size: 14px; color: var(--muted); margin-bottom: 8px; text-transform: capitalize; }
@@ -1012,7 +1014,7 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
   /* a question the child has not had this session, and not lately either; when a skill has run out of
      new ones, the one seen longest ago. rec.q holds the last few fingerprints for each skill. */
   E.fresh = function (skill, r, ctx, prog, used) {
-    const rec = prog && prog.sk[skill.id], recent = (rec && rec.q) || [];
+    const rec = prog && prog.sk[skill.id], recent = ((rec && rec.q) || []).concat(skill.passages && prog && prog.ps ? prog.ps.filter((x) => !((rec && rec.q) || []).includes(x)) : []);
     let best = null, bestAge = -1;
     for (let i = 0; i < 24; i++) {
       const q = E.gen(skill, r, ctx);
@@ -1029,8 +1031,10 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
     return best;
   };
   E.seen = function (prog, item) {
-    const rec = prog.sk[item.skillId]; if (!rec || !item.q) return;
-    const h = E.sig(item.skillId, item.q);
+    if (!item.q) return;
+    const h = E.sig(item.skillId, item.q), rec = prog.sk[item.skillId];
+    if (item.q.passage) prog.ps = (prog.ps || []).filter((x) => x !== h).concat(h).slice(-40); // passages read anywhere, tests included
+    if (!rec) return;
     rec.q = (rec.q || []).filter((x) => x !== h).concat(h).slice(item.grp ? -30 : -14);
   };
 
@@ -1452,6 +1456,7 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
     if (a.les || b.les) { out.les = {}; for (const k of new Set(Object.keys(a.les || {}).concat(Object.keys(b.les || {})))) out.les[k] = Math.max((a.les || {})[k] || 0, (b.les || {})[k] || 0); }
     if (a.tt || b.tt) { out.tt = {}; for (const k of new Set(Object.keys(a.tt || {}).concat(Object.keys(b.tt || {})))) { const x = (a.tt || {})[k], y = (b.tt || {})[k]; out.tt[k] = !x ? y : !y ? x : (y.t || 0) > (x.t || 0) ? y : (x.t || 0) > (y.t || 0) ? x : (y.n || 0) > (x.n || 0) ? y : x; } }
     if (a.focus || b.focus) out.focus = uni(a.focus, b.focus);
+    if (a.ps || b.ps) { const [o, n] = (a.lp || 0) > (b.lp || 0) ? [b, a] : [a, b]; out.ps = (o.ps || []).filter((x) => !(n.ps || []).includes(x)).concat(n.ps || []).slice(-40); }
     if (a.lp || b.lp) out.lp = Math.max(a.lp || 0, b.lp || 0);
     out.ck = {};
     for (const k of new Set(Object.keys(a.ck || {}).concat(Object.keys(b.ck || {})))) out.ck[k] = Math.max((a.ck || {})[k] || 0, (b.ck || {})[k] || 0);
@@ -5568,14 +5573,39 @@ nvr.matrix5 :: See how the first shape changes into the second. | Did it turn, f
   const TT = G.TT, Q = TT.Q, E = TT.engine;
 
   const pool = (subjects, yMin, yMax, exclude) => TT.skills.filter((s) => subjects.includes(s.subj) && s.y >= yMin && s.y <= yMax && !(exclude || []).some((x) => s.id.startsWith(x)));
-  const genFrom = (r, skills, n, ctx, sec, prog) => {
+  /* turn a number question into multiple choice, with wrong answers that come from likely slips */
+  const toMC = (TT.toMC = function (r, q) {
+    if (q.type !== 'number') return q;
+    const a = Number(q.answer), dp = (String(a).split('.')[1] || '').length, st = Math.pow(10, -dp), fix = (x) => Number(x.toFixed(Math.max(dp, 2) + 1)), big = Math.abs(a);
+    const near = [a + st, a - st, a + 2 * st, a - 2 * st], ten = [a + 10 * st, a - 10 * st], place = big >= 20 || dp ? [a * 10, a / 10] : [], rev = !dp && big >= 12 && big < 1000 ? [Number(String(big).split('').reverse().join(''))] : [];
+    const hund = big >= 200 ? [a + 100, a - 100] : [], dbl = [a * 2].concat(a % 2 ? [] : [a / 2]);
+    const txt = (x) => TT.answerText(Object.assign({}, q, { answer: x })), ok = (x) => Number.isFinite(x) && fix(x) !== a && (a < 0 || q.neg || x >= 0) && (x !== 0 || big < 6) && String(fix(x)).replace(/^\d+\.?/, '').length <= dp;
+    // slips children really make: taking the smaller digit from the larger, forgetting to carry, one times table row out
+    const m = String(q.prompt || '').match(/(\d+) ([−+×]) (\d+)/), slip = [];
+    if (m && !dp) {
+      const x = m[1], y = m[3], n = Math.max(x.length, y.length), X = x.padStart(n, '0'), Y = y.padStart(n, '0'), dg = (f) => Number([...X].map((d, k) => f(Number(d), Number(Y[k]))).join(''));
+      if (m[2] === '−') slip.push(dg((c, d) => Math.abs(c - d))); if (m[2] === '+') slip.push(dg((c, d) => (c + d) % 10));
+      if (m[2] === '×') slip.push(Number(x) * (Number(y) + 1), Number(x) * (Number(y) - 1), (Number(x) + 1) * Number(y), Number(x) + Number(y));
+    }
+    // choose how many wrong answers sit below the right one, so that it isn't always in the middle
+    const all = []; for (const l of [slip, big < 12 && !dp ? near : [], ten, rev.concat(hund), near, place, dbl, [a + 5 * st, a - 5 * st, a + 3 * st, a - 3 * st, a + 20 * st, a - 20 * st]]) for (const x of r.shuffle(l)) if (ok(x) && !all.includes(fix(x))) all.push(fix(x));
+    const lo = all.filter((x) => x < a), hi = all.filter((x) => x > a), k = Math.max(4 - hi.length, Math.min(lo.length, r.int(0, 4))), picked = lo.slice(0, Math.max(0, k)).concat(hi.slice(0, 4 - Math.max(0, k)));
+    if (picked.length < 3) return null;
+    const out = Q.mc(r, Object.assign({}, q, { correct: txt(a), wrong: picked.map(txt), n: 5, sort: 'num', cls: 'words' }));
+    out.src = q; return out.options.length >= 4 ? out : null;
+  });
+  // o.mc: everything as multiple choice; o.typed: mostly questions with a typed answer
+  const genFrom = (r, skills, n, ctx, sec, prog, o) => {
+    o = o || {};
     const out = [];
     let g = 0;
     const used = new Map(), seen = new Set(), usedSig = new Set(), maxPer = Math.max(2, Math.ceil(n / Math.max(1, skills.length)) + 1);
-    while (out.length < n && g++ < n * 10) {
+    while (out.length < n && g++ < n * 20) {
       const s = r.pick(skills);
       if ((used.get(s.id) || 0) >= maxPer) continue;
-      const q = E.fresh(s, r, Object.assign({ typing: false }, ctx), prog, usedSig);
+      let q = E.fresh(s, r, Object.assign({ typing: false }, ctx), prog, usedSig);
+      if (o.typed && q && q.type === 'choice' && r.chance(0.6)) continue;
+      if (o.mc && q && !Array.isArray(q)) { const rep = q._rep; q = toMC(r, q); if (q && q.type !== 'choice') continue; if (q && rep) q._rep = rep; }
       if (!q || Array.isArray(q) || q._rep) continue;
       if (q.type === 'tiles' || q.type === 'order') continue;
       const sig = [q.prompt, q.ph, q.big, q.sub, q.vis, q.options && q.options.map((o) => o.t).join(',')].join('|');
@@ -5587,35 +5617,60 @@ nvr.matrix5 :: See how the first shape changes into the second. | Did it turn, f
     return out;
   };
   // prefer a passage the child has not read lately
-  const passageItems = (r, years, k, sec, prog) => {
+  const passageItems = (TT.passageItems = (r, years, k, sec, prog) => {
     const ps = [...new Set(years)].flatMap((y) => TT.passagesFor(y)), sig = (p) => E.sig('r.p.y' + p.y, { passage: p });
-    const seen = new Set(((prog && [1, 2, 3, 4, 5, 6].flatMap((y) => ((prog.sk['r.p.y' + y] || {}).q) || [])) || []));
+    const seen = new Set(((prog && [1, 2, 3, 4, 5, 6].flatMap((y) => ((prog.sk['r.p.y' + y] || {}).q) || []).concat(prog.ps || [])) || []));
     const fresh = ps.filter((p) => !seen.has(sig(p))), p = r.pick(fresh.length ? fresh : ps);
     return TT.passageQs(r, p, k).map((q) => ({ skillId: 'r.p.y' + p.y, q, sec }));
-  };
+  });
+
+  const VR = (lo, hi) => TT.skills.filter((s) => ((s.subj === 'reasoning' && !TT.NVR_STRANDS.includes(s.strand)) || /^r\.v\.(syn|ant|opp|meaning)/.test(s.id)) && s.y >= lo && s.y <= hi);
+  const NVR = (lo, hi) => TT.skills.filter((s) => TT.NVR_STRANDS.includes(s.strand) && s.y >= lo && s.y <= hi);
+  const byYear = (l) => l.map((x, i) => [x, i]).sort((a, b) => TT.skillById[a[0].skillId].y - TT.skillById[b[0].skillId].y || a[1] - b[1]).map((x) => x[0]); // papers get harder as they go
+  const twoPassages = (r, years, sec, prog) => { const a = passageItems(r, years, 9, sec, prog); for (let g = 0; g < 30; g++) { const b = passageItems(r, years, 9, sec, prog); if (b[0].q.passage.title !== a[0].q.passage.title) return a.concat(b); } return a; };
+  /* questions that make sense without the options, for papers where the child writes the answer */
+  TT.openQuestion = (q) => !/^(Which of these|Which is|Which fact|Which line|Which best|Which word best)|NOT|\.\.\.$|example of|what technique/i.test(q);
 
   TT.WRITING = {
+    9: ['Write a story that begins: "Nobody believed me when I told them what was under the bridge."', 'Describe a busy market. What can you see, hear, smell and touch?', 'You wake up one morning and you are the size of an ant. Write what happens next.', 'Write a letter to your head teacher asking for one change at school. Give three good reasons.', 'Write a story called "The Last Page".', 'Describe an old person you know, or one you make up, so that the reader feels they have met them.', 'Write a story in which somebody keeps a promise that turns out to be difficult.', 'Write about a day when everything went wrong.', 'Describe a storm arriving at the seaside.', 'Write instructions for looking after an unusual pet.'],
     8: ['Write a story that begins: "The door at the end of the corridor had always been locked. Until today..."', 'Describe your perfect day out. Use your senses: what can you see, hear, smell and taste?', 'Write a story about an animal that gets lost and finds its way home.', 'Write a letter to a friend telling them about an exciting thing that happened to you.', 'Write a story called "The Magic Shoes".', 'Describe a busy playground at break time.', 'Write instructions for how to look after a pet.', 'Write a story where the main character finds a tiny door at the bottom of the garden.'],
     11: ['Write a story that ends with the line: "And that was the last time anyone saw the lighthouse lit."', 'Describe a city street during a thunderstorm.', 'Write a persuasive letter to your local council asking for a new park.', 'Write a story about a character who must make a difficult choice.', 'Describe a place that is special to you and explain why.', 'Write a story called "The Message in the Bottle".', '"Children should be allowed to choose their own bedtime." Write an argument for or against.', 'Write a diary entry from the point of view of an explorer on the first day of an expedition.'],
   };
   TT.CHECKLIST = {
+    9: ['Clear beginning, middle and end, in paragraphs', 'Plans first, and stays on the task', 'Sentences start in different ways', 'Some long sentences and some short ones', 'Strong, exact verbs and adjectives', 'Joining words (although, because, while, so that)', 'Full stops and capital letters all correct', 'Speech marks, commas and other punctuation used well', 'Common words spelt correctly, and brave tries at harder ones', 'Shows what characters think and feel', 'At least one simile or other picture in words', 'An ending that finishes the story properly'],
     8: ['Clear beginning, middle and end', 'Interesting words (adjectives, strong verbs)', 'Capital letters and full stops in the right places', 'Other punctuation used well (commas, ? ! or speech marks)', 'Joining words used (because, when, although, so)', 'Ideas grouped into parts or paragraphs', 'Common words spelt correctly', 'Stayed on the task', 'Shows what characters think or feel', 'A good ending'],
     11: ['Engaging opening that hooks the reader', 'Organised in clear paragraphs', 'Varied sentence openings and lengths', 'Ambitious, precise vocabulary', 'Figurative language (similes, metaphors, personification)', 'A wide range of punctuation used accurately', 'Accurate spelling', 'Shows rather than tells (feelings through actions and dialogue)', 'Consistent tense and viewpoint', 'A satisfying ending that links back'],
   };
 
   const T = (TT.TESTS = [
-    { id: 'eight.maths', group: '8+ practice', name: '8+ Maths paper', desc: '20 questions, 25 minutes. You can go back and change answers.', flag: 'eightPlus', minY: 2, maxY: 4, minutes: 25, style: 'paper', build: (r, ctx) => genFrom(r, pool(['maths'], 2, 4), 20, { year: 3 }, 'Maths', ctx.prog) },
-    { id: 'eight.english', group: '8+ practice', name: '8+ English paper', desc: 'A reading passage and spelling, punctuation and grammar. 25 minutes.', flag: 'eightPlus', minY: 2, maxY: 4, minutes: 25, style: 'paper', build: (r, ctx) => passageItems(r, [3, 4], 5, 'Reading', ctx.prog).concat(genFrom(r, pool(['grammar', 'spelling'], 2, 4).concat(pool(['reading'], 3, 4, ['r.p'])), 12, { year: 3, noAudio: true }, 'Spelling, punctuation and grammar', ctx.prog)) },
-    { id: 'eight.reasoning', group: '8+ practice', name: '8+ Reasoning paper', desc: '15 verbal and non-verbal reasoning questions, 15 minutes.', flag: 'eightPlus', minY: 2, maxY: 4, minutes: 15, style: 'paper', build: (r, ctx) => genFrom(r, pool(['reasoning'], 2, 4), 15, { year: 3 }, 'Reasoning', ctx.prog) },
-    { id: 'eight.writing', group: '8+ practice', name: '8+ Writing task', desc: 'Write on paper for 20 minutes, then a grown-up marks it with a checklist.', flag: 'eightPlus', minY: 2, maxY: 4, minutes: 20, style: 'writing', level: 8 },
+    { id: 'eight.maths', group: '8+ short papers', name: '8+ Maths paper', desc: '20 questions, 25 minutes. You can go back and change answers.', flag: 'eightPlus', minY: 2, maxY: 4, minutes: 25, style: 'paper', build: (r, ctx) => genFrom(r, pool(['maths'], 2, 4), 20, { year: 3 }, 'Maths', ctx.prog) },
+    { id: 'eight.english', group: '8+ short papers', name: '8+ English paper', desc: 'A reading passage and spelling, punctuation and grammar. 25 minutes.', flag: 'eightPlus', minY: 2, maxY: 4, minutes: 25, style: 'paper', build: (r, ctx) => passageItems(r, [3, 4], 5, 'Reading', ctx.prog).concat(genFrom(r, pool(['grammar', 'spelling'], 2, 4).concat(pool(['reading'], 3, 4, ['r.p'])), 12, { year: 3, noAudio: true }, 'Spelling, punctuation and grammar', ctx.prog)) },
+    { id: 'eight.reasoning', group: '8+ short papers', name: '8+ Reasoning paper', desc: '15 verbal and non-verbal reasoning questions, 15 minutes.', flag: 'eightPlus', minY: 2, maxY: 4, minutes: 15, style: 'paper', build: (r, ctx) => genFrom(r, pool(['reasoning'], 2, 4), 15, { year: 3 }, 'Reasoning', ctx.prog) },
+    { id: 'eight.writing', group: '8+ short papers', name: '8+ Writing task', desc: 'Write on paper for 20 minutes, then a grown-up marks it with a checklist.', flag: 'eightPlus', minY: 2, maxY: 4, minutes: 20, style: 'writing', level: 8 },
+    // the same parts and timings that Magdalen College School, Oxford publishes for entry at 8+ and 9+ (checked December 2026)
+    { id: 'jr.spelling', group: '8+ and 9+ full-length papers', name: 'Spelling (15 minutes)', desc: '20 words read aloud. Type each one.', flag: 'eightPlus', minY: 2, maxY: 5, minutes: 15, style: 'paper', count: 20, audio: true, build: (r, ctx) => { const pre = ctx.year <= 2 ? ['s.y2.cew'] : ctx.year === 3 ? ['s.y2.cew', 's.y34.list'] : ctx.year === 4 ? ['s.y34.list'] : ['s.y34.list', 's.y56.list'], sk = TT.skills.filter((s) => pre.some((p) => s.id.startsWith(p))), out = [], seen = new Set(); for (let g = 0; out.length < 20 && g < 2000; g++) { const s = r.pick(sk), w = r.pick(s.words || []); if (!w || w.length < 4 || seen.has(w)) continue; seen.add(w); const sent = TT.SPELL_SENT[w] || (TT.SPELL_SENT_MORE || {})[w] || ''; out.push({ skillId: s.id, q: Q.text({ prompt: 'Listen and spell the word.', say: `${w}. ${sent ? sent + ' ' : ''}${w}.`, speak: w, answer: w, spell: true, caseSensitive: /[A-Z]/.test(w) }), sec: 'Spelling' }); } return byYear(out); } },
+    { id: 'jr.writing', group: '8+ and 9+ full-length papers', name: 'Composition (30 minutes)', desc: 'Write on paper, then a grown-up marks it with a checklist.', flag: 'eightPlus', minY: 2, maxY: 5, minutes: 30, style: 'writing', level: 9 },
+    { id: 'jr.comp', group: '8+ and 9+ full-length papers', name: 'Comprehension (35 minutes)', desc: 'Two passages. Write the answers on paper in full sentences, then a grown-up marks them.', flag: 'eightPlus', minY: 2, maxY: 5, minutes: 35, style: 'written', years: (y) => [Math.min(y, 5), Math.min(y + 1, 6)] },
+    { id: 'jr.maths', group: '8+ and 9+ full-length papers', name: 'Maths (45 minutes)', desc: '32 questions, mostly with typed answers. They get harder as you go.', flag: 'eightPlus', minY: 2, maxY: 5, minutes: 45, style: 'paper', count: 32, build: (r, ctx) => byYear(genFrom(r, pool(['maths'], Math.max(1, ctx.year - 1), ctx.year + 1), 32, { year: ctx.year }, 'Maths', ctx.prog, { typed: true })) },
+    { id: 'jr.vr', group: '8+ and 9+ full-length papers', name: 'Verbal reasoning (50 minutes)', desc: '45 questions with words, letters, numbers and codes.', flag: 'eightPlus', minY: 2, maxY: 5, minutes: 50, style: 'paper', count: 45, build: (r, ctx) => byYear(genFrom(r, VR(2, Math.max(4, ctx.year + 1)), 45, { year: ctx.year }, 'Verbal reasoning', ctx.prog)) },
     { id: 'ttc', group: 'Checks', name: 'Times tables check', desc: '25 questions, 6 seconds each, like the Year 4 multiplication check.', minY: 3, maxY: 6, minutes: 3, style: 'timed', perQ: 6, build: (r) => TT.tables.check(r).map(([a, b]) => ({ skillId: 'm.md.all', q: Q.num({ prompt: `${a} × ${b} = □`, big: `${a} × ${b} = □`, answer: a * b }), sec: 'Times tables' })) },
     { id: 'phonics', group: 'Checks', name: 'Phonics check practice', desc: '40 words to read aloud to a grown-up: real words and alien words. The grown-up marks each one.', flag: 'phonicsCheck', minY: 0, maxY: 2, minutes: 10, style: 'parent', build: (r, ctx) => { const real = r.sample(TT.PHONICS_CHECK.real, 20), alien = r.sample(TT.PHONICS_CHECK.alien, 20); const sec1 = r.shuffle(real.slice(0, 10).map((w) => [w, 0]).concat(alien.slice(0, 10).map((w) => [w, 1]))); const sec2 = r.shuffle(real.slice(10).map((w) => [w, 0]).concat(alien.slice(10).map((w) => [w, 1]))); return sec1.concat(sec2).map(([w, a], i) => ({ skillId: 'ph.check', q: Q.read({ prompt: a ? 'Read this alien word to your grown-up.' : 'Read this word to your grown-up.', word: w, big: w, bigCls: 'readword' + (a ? ' alien' : ''), alien: !!a }), sec: i < 20 ? 'Section 1' : 'Section 2' })); } },
-    { id: 'eleven.gl.maths', group: '11+ grammar school style', name: 'Maths (paper style)', desc: '25 multiple-choice and written questions, 30 minutes. You can go back.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 30, style: 'paper', build: (r, ctx) => genFrom(r, pool(['maths'], Math.min(ctx.year, 5) - 1, 6), 25, { year: 5 }, 'Maths', ctx.prog) },
-    { id: 'eleven.gl.english', group: '11+ grammar school style', name: 'English (paper style)', desc: 'Comprehension, vocabulary, spelling and grammar. 30 minutes.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 30, style: 'paper', build: (r, ctx) => passageItems(r, [Math.min(ctx.year + 1, 5), Math.min(ctx.year + 1, 6)], 6, 'Reading', ctx.prog).concat(genFrom(r, pool(['grammar', 'spelling'], 3, 6).concat(pool(['reading'], 4, 6, ['r.p'])), 14, { year: 5, noAudio: true }, 'Vocabulary, spelling and grammar', ctx.prog)) },
-    { id: 'eleven.gl.vr', group: '11+ grammar school style', name: 'Verbal reasoning (paper style)', desc: '25 questions, 20 minutes.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 20, style: 'paper', build: (r, ctx) => genFrom(r, TT.skills.filter((s) => s.subj === 'reasoning' && !TT.NVR_STRANDS.includes(s.strand) && s.y >= 3), 25, { year: 5 }, 'Verbal reasoning', ctx.prog) },
-    { id: 'eleven.gl.nvr', group: '11+ grammar school style', name: 'Non-verbal reasoning (paper style)', desc: '20 questions, 15 minutes.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 15, style: 'paper', build: (r, ctx) => genFrom(r, TT.skills.filter((s) => TT.NVR_STRANDS.includes(s.strand)), 20, { year: 5 }, 'Non-verbal reasoning', ctx.prog) },
-    { id: 'eleven.iseb', group: '11+ independent school style', name: 'On-screen adaptive test', desc: 'Like the ISEB Pre-Test: maths, English and reasoning, multiple choice. It gets harder when you get it right, and there is no going back. 40 minutes.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 40, style: 'adaptive', sections: [['Maths', ['maths'], 12], ['English', ['grammar', 'spelling', 'reading'], 12], ['Verbal reasoning', ['reasoning:vr'], 8], ['Non-verbal reasoning', ['reasoning:nvr'], 8]] },
-    { id: 'eleven.writing', group: '11+ grammar school style', name: 'Creative writing task', desc: 'Write on paper for 30 minutes, then a grown-up marks it with a checklist.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 30, style: 'writing', level: 11 },
+    // Buckinghamshire Secondary Transfer Test: two multiple-choice papers of about 45 minutes; verbal counts for half, maths and non-verbal a quarter each
+    { id: 'bucks.1', group: 'Buckinghamshire 11+ (grammar schools)', name: 'Paper 1: verbal skills (45 minutes)', desc: 'Comprehension, technical English and verbal reasoning. All multiple choice.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 45, style: 'paper', pair: 'bucks.2', build: (r, ctx) => { const hi = ctx.year >= 6 ? 6 : 5; return twoPassages(r, [ctx.year, Math.min(ctx.year + 1, 6)], 'Comprehension', ctx.prog).concat(genFrom(r, pool(['grammar', 'spelling'], 3, hi), 15, { year: ctx.year, noAudio: true }, 'Technical English', ctx.prog, { mc: true }), genFrom(r, VR(3, 6), 24, { year: ctx.year }, 'Verbal reasoning', ctx.prog, { mc: true })); } },
+    { id: 'bucks.2', group: 'Buckinghamshire 11+ (grammar schools)', name: 'Paper 2: maths and non-verbal skills (45 minutes)', desc: '25 maths questions and 25 on shapes, patterns and cubes. All multiple choice.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 45, style: 'paper', count: 50, pair: 'bucks.1', build: (r, ctx) => genFrom(r, pool(['maths'], 3, ctx.year >= 6 ? 6 : 5), 25, { year: ctx.year }, 'Maths', ctx.prog, { mc: true }).concat(genFrom(r, NVR(3, 6), 25, { year: ctx.year }, 'Non-verbal and spatial', ctx.prog, { mc: true })) },
+    { id: 'eleven.gl.maths', group: '11+ short papers', name: 'Maths (paper style)', desc: '25 multiple-choice and written questions, 30 minutes. You can go back.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 30, style: 'paper', build: (r, ctx) => genFrom(r, pool(['maths'], Math.min(ctx.year, 5) - 1, 6), 25, { year: 5 }, 'Maths', ctx.prog) },
+    { id: 'eleven.gl.english', group: '11+ short papers', name: 'English (paper style)', desc: 'Comprehension, vocabulary, spelling and grammar. 30 minutes.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 30, style: 'paper', build: (r, ctx) => passageItems(r, [Math.min(ctx.year + 1, 5), Math.min(ctx.year + 1, 6)], 6, 'Reading', ctx.prog).concat(genFrom(r, pool(['grammar', 'spelling'], 3, 6).concat(pool(['reading'], 4, 6, ['r.p'])), 14, { year: 5, noAudio: true }, 'Vocabulary, spelling and grammar', ctx.prog)) },
+    { id: 'eleven.gl.vr', group: '11+ short papers', name: 'Verbal reasoning (paper style)', desc: '25 questions, 20 minutes.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 20, style: 'paper', build: (r, ctx) => genFrom(r, TT.skills.filter((s) => s.subj === 'reasoning' && !TT.NVR_STRANDS.includes(s.strand) && s.y >= 3), 25, { year: 5 }, 'Verbal reasoning', ctx.prog) },
+    { id: 'eleven.gl.nvr', group: '11+ short papers', name: 'Non-verbal reasoning (paper style)', desc: '20 questions, 15 minutes.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 15, style: 'paper', build: (r, ctx) => genFrom(r, TT.skills.filter((s) => TT.NVR_STRANDS.includes(s.strand)), 20, { year: 5 }, 'Non-verbal reasoning', ctx.prog) },
+    { id: 'eleven.iseb', group: '11+ online tests', name: 'On-screen adaptive test', desc: 'Like the ISEB Pre-Test: maths, English and reasoning, multiple choice. It gets harder when you get it right, and there is no going back. 40 minutes.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 40, style: 'adaptive', sections: [['Maths', ['maths'], 12], ['English', ['grammar', 'spelling', 'reading'], 12], ['Verbal reasoning', ['reasoning:vr'], 8], ['Non-verbal reasoning', ['reasoning:nvr'], 8]] },
+    // the ISEB Common Pre-Test: four adaptive tests of 40, 40, 25 and 30 minutes
+    { id: 'iseb.maths', group: 'ISEB Pre-Test, full length', name: 'Mathematics (40 minutes)', desc: 'On-screen, multiple choice. Gets harder or easier as you go. No going back.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 40, style: 'adaptive', sections: [['Mathematics', ['maths'], 36]] },
+    { id: 'iseb.english', group: 'ISEB Pre-Test, full length', name: 'English (40 minutes)', desc: 'Two reading passages, then spelling, punctuation, grammar and vocabulary.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 40, style: 'adaptive', passages: 2, sections: [['English', ['grammar', 'spelling', 'reading'], 30]] },
+    { id: 'iseb.vr', group: 'ISEB Pre-Test, full length', name: 'Verbal reasoning (25 minutes)', desc: 'Word meanings, links, codes and logic.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 25, style: 'adaptive', sections: [['Verbal reasoning', ['reasoning:vr'], 30]] },
+    { id: 'iseb.nvr', group: 'ISEB Pre-Test, full length', name: 'Non-verbal reasoning (30 minutes)', desc: 'Patterns, codes, grids, cubes, nets and folding.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 30, style: 'adaptive', sections: [['Non-verbal reasoning', ['reasoning:nvr'], 32]] },
+    // the online part of Magdalen College School's 11+: 20, 10 and 10 minutes, adaptive
+    { id: 'short.online', group: '11+ online tests', name: 'Short online test (40 minutes)', desc: 'Maths for 20 minutes, then non-verbal and verbal reasoning for 10 minutes each, like the online part at Magdalen College School, Oxford.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 40, style: 'adaptive', sections: [['Maths', ['maths'], 20, 20], ['Non-verbal reasoning', ['reasoning:nvr'], 12, 10], ['Verbal reasoning', ['reasoning:vr'], 14, 10]] },
+    { id: 'eleven.writing', group: '11+ short papers', name: 'Creative writing task', desc: 'Write on paper for 30 minutes, then a grown-up marks it with a checklist.', flag: 'elevenPlus', minY: 4, maxY: 6, minutes: 30, style: 'writing', level: 11 },
   ]);
   TT.testById = Object.fromEntries(T.map((t) => [t.id, t]));
 
@@ -5624,16 +5679,36 @@ nvr.matrix5 :: See how the first shape changes into the second. | Did it turn, f
     return T.filter((t) => y >= t.minY && y <= t.maxY && (!t.flag || st[t.flag]));
   };
 
+  /* a written comprehension paper: two passages and the questions that can be answered in a sentence */
+  TT.writtenPaper = function (r, test, year, prog) {
+    const its = twoPassages(r, test.years(year), 'Reading', prog), out = [];
+    for (const t of [...new Set(its.map((x) => x.q.passage.title))]) {
+      const p = TT.PASSAGES.find((x) => x.title === t), qs = p.qs.filter((q) => TT.openQuestion(q[0]));
+      out.push({ passage: p, qs: qs.map(([q, a, , look]) => ({ q, a, look })) });
+    }
+    return out;
+  };
+  /* the two Buckinghamshire papers together: verbal half, maths and non-verbal a quarter each (percent, not the official score) */
+  TT.bucksScore = function (tests) {
+    const last = (id) => tests.filter((t) => t.test === id).slice(-1)[0], a = last('bucks.1'), b = last('bucks.2');
+    if (!a || !b) return null;
+    const p = (x) => (x && x[1] ? x[0] / x[1] : 0), m = p(b.by.Maths), n = p(b.by['Non-verbal and spatial']), v = a.score / a.max;
+    return { verbal: Math.round(100 * v), maths: Math.round(100 * m), nonverbal: Math.round(100 * n), total: Math.round(100 * (v * 0.5 + m * 0.25 + n * 0.25)) };
+  };
+
   /* adaptive picker: next question at a difficulty level (year) */
   TT.adaptiveNext = function (r, test, secIdx, level, prog, used) {
     const [name, subs] = test.sections[secIdx];
     const skills = TT.skills.filter((s) => subs.some((x) => (x === 'reasoning:vr' ? s.subj === 'reasoning' && !TT.NVR_STRANDS.includes(s.strand) : x === 'reasoning:nvr' ? TT.NVR_STRANDS.includes(s.strand) : s.subj === x)) && !s.id.startsWith('r.p'));
     let near = skills.filter((s) => s.y === level);
-    for (let d = 1; !near.length && d < 6; d++) near = skills.filter((s) => Math.abs(s.y - level) <= d);
-    for (let g = 0; g < 20; g++) {
+    for (let d = 1; near.length < 5 && d < 6; d++) near = skills.filter((s) => Math.abs(s.y - level) <= d);
+    for (let g = 0; g < 60; g++) {
       const s = r.pick(near);
-      const q = E.fresh(s, r, { year: level, noAudio: true, typing: false }, prog, used || new Set());
-      if (!q || Array.isArray(q) || q.type !== 'choice' || (q._rep && g < 15)) continue;
+      if (used && ((used.last === s.id && near.length > 1) || (g < 30 && ((used.by || {})[s.id] || 0) >= 4))) continue;
+      const q0 = E.fresh(s, r, { year: level, noAudio: true, typing: false }, prog, used || new Set()), q = q0 && !Array.isArray(q0) ? toMC(r, q0) : null;
+      if (q && q0._rep) q._rep = q0._rep;
+      if (!q || Array.isArray(q) || q.type !== 'choice' || (q._rep && g < 50)) continue;
+      if (used) { used.last = s.id; used.by = used.by || {}; used.by[s.id] = (used.by[s.id] || 0) + 1; }
       return { skillId: s.id, q, sec: name, lvl: level };
     }
     return null;
@@ -6817,24 +6892,33 @@ nvr.matrix5 :: See how the first shape changes into the second. | Did it turn, f
   /* ---------------- tests ---------------- */
   A.tests = () => go('tests');
   VIEWS.tests = () => {
-    const c = kid(), list = TT.testsFor(c), pr = prog();
+    const c = kid(), list = TT.testsFor(c).filter((t) => !t.audio || tts.ok), pr = prog(), bk = TT.bucksScore(pr.tests);
     const groups = [...new Set(list.map((t) => t.group))];
-    return `${top(back(), 'Practice tests')}<div class="wrap">${groups.map((g) => `<h2 style="margin-top:20px">${esc(g)}</h2><div class="testlist">${list.filter((t) => t.group === g).map((t) => { const last = pr.tests.filter((x) => x.test === t.id).slice(-1)[0]; return `<div class="testitem"><div><h3>${esc(t.name)}</h3><p>${esc(t.desc)}${last ? ` Last time: <b>${last.max ? last.score + '/' + last.max : '—'}</b> on ${fmtDate(last.t)}.` : ''}</p></div><button class="btn primary" data-a="testintro" data-id="${t.id}">Start</button></div>`; }).join('')}</div>`).join('') || '<p class="muted">No practice tests are switched on. A grown-up can turn them on in settings.</p>'}</div>`;
+    return `${top(back(), 'Practice tests')}<div class="wrap">${groups.map((g) => `<h2 style="margin-top:20px">${esc(g)}</h2>${/Buckingham/.test(g) && bk ? bucksHtml(bk) : ''}<div class="testlist">${list.filter((t) => t.group === g).map((t) => { const last = pr.tests.filter((x) => x.test === t.id).slice(-1)[0]; return `<div class="testitem"><div><h3>${esc(t.name)}</h3><p>${esc(t.desc)}${last ? ` Last time: <b>${last.max ? last.score + '/' + last.max : '—'}</b> on ${fmtDate(last.t)}.` : ''}</p></div><button class="btn primary" data-a="testintro" data-id="${t.id}">Start</button></div>`; }).join('')}</div>`).join('') || '<p class="muted">No practice tests are switched on. A grown-up can turn them on in settings.</p>'}${groups.length ? '<p class="small muted" style="margin-top:18px">These papers were written for this app. They follow the parts and timings that schools and councils publish, but they are not real or official papers. Where the number of questions is not published, it is our best estimate.</p>' : ''}</div>`;
   };
+  const bucksHtml = (b) => `<div class="banner blue"><b>Both papers together: ${b.total}%</b> (verbal ${b.verbal}%, counted as half; maths ${b.maths}% and non-verbal ${b.nonverbal}%, a quarter each). The real test turns marks into a score adjusted for age, where 121 is the qualifying score, so this percentage can't be compared with it.</div>`;
   A.testintro = (el) => go('testintro', { id: el.dataset.id });
   VIEWS.testintro = () => {
     const t = TT.testById[UI.p.id];
-    const tips = { paper: 'You can move between questions and change your answers before you finish.', adaptive: 'Each question is chosen for you. When you get one right, the next is harder. You cannot go back, so take your time.', timed: 'Each question disappears after 6 seconds. Type the answer and press Save. Do not worry if you miss one.', parent: 'Read each word out loud to your grown-up. Alien words are made-up words: just sound them out.', writing: 'You will need paper and a pencil. When the time is up, a grown-up will mark it with a checklist.' };
+    const tips = { written: 'Read each passage, then write your answers on paper in full sentences. Use words from the passage to back them up. A grown-up marks them at the end.', paper: 'You can move between questions and change your answers before you finish.', adaptive: 'Each question is chosen for you. When you get one right, the next is harder. You cannot go back, so take your time.', timed: 'Each question disappears after 6 seconds. Type the answer and press Save. Do not worry if you miss one.', parent: 'Read each word out loud to your grown-up. Alien words are made-up words: just sound them out.', writing: 'You will need paper and a pencil. When the time is up, a grown-up will mark it with a checklist.' };
     return `${top(back('tests'), esc(t.name))}<div class="wrap"><div class="panel" style="margin-top:20px"><h2>${esc(t.name)}</h2><p>${esc(t.desc)}</p><div class="banner blue">${tips[t.style]}</div>${t.minutes ? `<p class="muted">Time: ${t.minutes} minutes${t.style === 'timed' ? ' (about)' : ''}.</p>` : ''}<button class="btn primary big" data-a="teststart" data-id="${t.id}">I'm ready, start!</button></div></div>`;
   };
   A.teststart = (el) => {
     const t = TT.testById[el.dataset.id], c = kid(), r = TT.R(), y = TT.childYear(c);
     if (t.style === 'writing') { const list = TT.WRITING[t.level]; UI.writing = { test: t, prompt: r.pick(list), start: now() }; return go('writing'); }
+    if (t.style === 'written') { UI.written = { test: t, id: TT.uid(), parts: TT.writtenPaper(r, t, y, prog()), start: now() }; return go('written'); }
     let items = [];
     if (t.style === 'adaptive') items = [];
     else items = t.build(r, { year: y, prog: prog(), child: c });
     UI.ses = { id: TT.uid(), kind: 'test', def: t, items, i: 0, ans: [], start: now(), st: {}, r, lvl: Math.max(3, Math.min(6, y)), sec: 0, secN: 0, levels: [], used: new Set() };
-    if (t.style === 'adaptive') { const first = TT.adaptiveNext(r, t, 0, UI.ses.lvl, prog(), UI.ses.used); UI.ses.items.push(first); UI.ses.total = t.sections.reduce((a, s) => a + s[2], 0); }
+    if (t.style === 'adaptive') {
+      const s = UI.ses; s.queue = [];
+      // reading passages come first and are not adaptive
+      for (let k = 0; k < (t.passages || 0); k++) for (let g = 0; g < 20; g++) { const its = TT.passageItems(r, [Math.min(6, y + (k ? 1 : 0))], 5, 'Reading', prog()); if (!s.queue.some((x) => x.q.passage.title === its[0].q.passage.title)) { s.queue.push(...its); break; } }
+      s.pre = s.queue.length; s.total = s.pre + t.sections.reduce((a, x) => a + x[2], 0);
+      s.items.push(s.queue.length ? s.queue.shift() : TT.adaptiveNext(r, t, 0, s.lvl, prog(), s.used));
+      if (t.sections[0][3]) s.secEnd = now() + t.sections[0][3] * 60000;
+    }
     UI.ses.deadline = now() + t.minutes * 60000;
     UI.ses.timer = setInterval(testTick, 1000);
     if (t.style === 'timed') UI.ses.qDeadline = now() + t.perQ * 1000;
@@ -6842,10 +6926,10 @@ nvr.matrix5 :: See how the first shape changes into the second. | Did it turn, f
   };
   function testTick() {
     const s = UI.ses; if (!s || s.kind !== 'test' || UI.view !== 'test') return;
-    const left = Math.max(0, s.deadline - now());
+    const left = Math.max(0, (s.secEnd || s.deadline) - now());
     const el = document.getElementById('tmr'); if (el) { el.textContent = s.def.style === 'timed' ? Math.max(0, Math.ceil((s.qDeadline - now()) / 1000)) + 's' : `${Math.floor(left / 60000)}:${String(Math.floor((left % 60000) / 1000)).padStart(2, '0')}`; el.classList.toggle('low', left < 120000); }
     if (s.def.style === 'timed' && now() >= s.qDeadline) { testSave(s.st.v || '', true); return; }
-    if (left <= 0) { toast("Time's up!"); finishTest(); }
+    if (left <= 0) { if (s.secEnd) return nextSection(); toast("Time's up!"); finishTest(); }
   }
   VIEWS.test = () => {
     const s = UI.ses, t = s.def, it = s.items[s.i], q = it.q;
@@ -6857,7 +6941,7 @@ nvr.matrix5 :: See how the first shape changes into the second. | Did it turn, f
       ${t.style === 'paper' ? `<div class="actions"><button class="btn" data-a="tprev" ${s.i === 0 ? 'disabled' : ''}>← Back</button><button class="btn blue" data-a="tnext">${s.i + 1 === s.items.length ? 'Review' : 'Next →'}</button></div>${nav}<div class="actions"><button class="btn primary" data-a="tfinish">Finish test</button></div>` : ''}
       ${t.style === 'adaptive' && st.sel ? '<div class="actions"><button class="btn primary big" data-a="tconfirm">Next →</button></div>' : ''}</div></div>`;
   };
-  AFTER.test = () => { testTick(); passageBox(); AFTER.play2(); };
+  AFTER.test = () => { testTick(); passageBox(); const s = UI.ses, q = curQ(); if (q && q.speak && tts.ok && !s.st.spoken && !s.ans[s.i]) { s.st.spoken = true; tts.speak(q.say || q.speak); } AFTER.play2(); };
   AFTER.play2 = () => { const ti = document.getElementById('ti'); if (ti) { ti.focus(); ti.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); A.tcheck(); } }; } };
   function testChoose(k) {
     const s = UI.ses; s.st.sel = k;
@@ -6874,11 +6958,16 @@ nvr.matrix5 :: See how the first shape changes into the second. | Did it turn, f
   function advanceTest() {
     const s = UI.ses, t = s.def;
     if (t.style === 'adaptive') {
+      if (s.i < s.pre) { // still in the reading passages
+        const nq = s.queue.length ? s.queue.shift() : TT.adaptiveNext(s.r, t, 0, s.lvl, prog(), s.used);
+        if (!nq) return finishTest();
+        s.items.push(nq); s.i++; s.st = {}; return render();
+      }
       const it = s.items[s.i], ok = TT.check(it.q, s.ans[s.i]);
       s.levels.push(s.lvl);
       s.lvl = Math.max(3, Math.min(6, s.lvl + (ok ? 1 : -1)));
       s.secN++;
-      if (s.secN >= t.sections[s.sec][2]) { s.sec++; s.secN = 0; }
+      if (s.secN >= t.sections[s.sec][2]) { s.sec++; s.secN = 0; if (s.sec < t.sections.length && t.sections[s.sec][3]) s.secEnd = now() + t.sections[s.sec][3] * 60000; }
       if (s.sec >= t.sections.length) return finishTest();
       const nx = TT.adaptiveNext(s.r, t, s.sec, s.lvl, prog(), s.used);
       if (!nx) return finishTest();
@@ -6889,10 +6978,25 @@ nvr.matrix5 :: See how the first shape changes into the second. | Did it turn, f
     if (t.style === 'timed') s.qDeadline = now() + t.perQ * 1000;
     render();
   }
-  A.tnext = () => { const s = UI.ses; if (s.i + 1 < s.items.length) { s.i++; s.st = {}; render(); } else A.tfinish(); };
-  A.tprev = () => { const s = UI.ses; if (s.i > 0) { s.i--; s.st = {}; render(); } };
-  A.tgo = (el) => { const s = UI.ses; s.i = Number(el.dataset.j); s.st = {}; render(); };
-  A.tfinish = () => { const s = UI.ses, left = s.items.filter((_, j) => s.ans[j] == null || s.ans[j] === '').length; confirmBox(left ? `You have ${left} question${left > 1 ? 's' : ''} without an answer. Finish anyway?` : 'Finish the test and see your score?', finishTest, () => render()); };
+  // when a timed section runs out, go on to the next one; the unanswered question is dropped
+  function nextSection() {
+    const s = UI.ses, t = s.def, was = t.sections[s.sec];
+    s.total -= was[2] - s.secN; s.sec++; s.secN = 0; s.items.pop();
+    const nx = s.sec < t.sections.length ? TT.adaptiveNext(s.r, t, s.sec, s.lvl, prog(), s.used) : null;
+    if (!nx) { toast("Time's up!"); s.i = Math.max(0, s.items.length - 1); return finishTest(); }
+    s.items.push(nx); s.i = s.items.length - 1; s.st = {}; s.secEnd = now() + t.sections[s.sec][3] * 60000;
+    toast(`Time's up for ${was[0].toLowerCase()}. Next: ${nx.sec.toLowerCase()}.`); render();
+  }
+  // keep a typed answer when the child moves on without pressing Save answer
+  function keepTyped() {
+    const s = UI.ses, q = curQ(); if (!s || !q || s.def.style !== 'paper') return;
+    const ti = document.getElementById('ti'), v = q.type === 'text' ? (ti ? ti.value.trim() : '') : q.type === 'number' ? String(s.st.v || '').trim() : '';
+    if (v) s.ans[s.i] = v;
+  }
+  A.tnext = () => { keepTyped(); const s = UI.ses; if (s.i + 1 < s.items.length) { s.i++; s.st = {}; render(); } else A.tfinish(); };
+  A.tprev = () => { keepTyped(); const s = UI.ses; if (s.i > 0) { s.i--; s.st = {}; render(); } };
+  A.tgo = (el) => { keepTyped(); const s = UI.ses; s.i = Number(el.dataset.j); s.st = {}; render(); };
+  A.tfinish = () => { keepTyped(); const s = UI.ses, left = s.items.filter((_, j) => s.ans[j] == null || s.ans[j] === '').length; confirmBox(left ? `You have ${left} question${left > 1 ? 's' : ''} without an answer. Finish anyway?` : 'Finish the test and see your score?', finishTest, () => render()); };
   function finishTest() {
     const s = UI.ses, t = s.def, c = kid(), pr = prog();
     clearInterval(s.timer);
@@ -6904,7 +7008,7 @@ nvr.matrix5 :: See how the first shape changes into the second. | Did it turn, f
       const given = s.ans[j] == null || s.ans[j] === '' ? '—' : it.q.type === 'choice' ? plain((it.q.options.find((o) => o.k === s.ans[j]) || {}).h) || (it.q.options.find((o) => o.k === s.ans[j]) || {}).t : Array.isArray(s.ans[j]) ? s.ans[j].join(', ') : s.ans[j];
       const right = it.q.type === 'choice' ? plain((it.q.options.find((o) => o.k === it.q.answer) || {}).h) || TT.answerText(it.q) : TT.answerText(it.q);
       const pp = plain(it.q.ph) || it.q.prompt || '', bb = String(it.q.big || it.q.sub || '');
-      return { p: pp, big: bb && !pp.includes(bb) ? bb : '', ok, given, right, pic: it.q.type === 'choice' && !!(it.q.options[0] || {}).h, work: ok || t.style === 'parent' ? null : TT.working(it.skillId, it.q) || (it.q.look ? ['Look back here: ' + it.q.look] : workFor(it.skillId, it.q)) };
+      return { p: pp, big: bb && !pp.includes(bb) ? bb : '', ok, given, right, pic: it.q.type === 'choice' && !!(it.q.options[0] || {}).h, work: ok || t.style === 'parent' ? null : TT.working(it.skillId, it.q.src || it.q) || (it.q.look ? ['Look back here: ' + it.q.look] : workFor(it.skillId, it.q)) };
     });
     const max = t.style === 'adaptive' ? s.items.length : s.items.length;
     const res = { id: s.id, test: t.id, t: s.start, u: now(), secs: Math.round((now() - s.start) / 1000), score, max, by, st: Math.ceil(score / 2), lvl: s.levels.length ? Math.round((10 * s.levels.reduce((a, b) => a + b, 0)) / s.levels.length) / 10 : undefined };
@@ -6922,10 +7026,33 @@ nvr.matrix5 :: See how the first shape changes into the second. | Did it turn, f
   VIEWS.testdone = () => {
     const { res, review, def, next } = UI.result, nf = ((next && next.focus) || []).map((id) => TT.skillById[id].title), blank = review.filter((x) => x.given === '—').length;
     return `${top('', 'Test finished')}<div class="wrap"><div class="done">${TT.S.pip('happy')}<h1>${res.score} out of ${res.max}</h1><p class="muted">${pct(res.score, res.max)}% · ${minutes(res.secs * 1000)} minute${minutes(res.secs * 1000) === 1 ? '' : 's'}${res.lvl ? ` · average level reached: Year ${res.lvl}` : ''}</p></div>
+      ${def.id.startsWith('bucks') && TT.bucksScore(prog().tests) ? bucksHtml(TT.bucksScore(prog().tests)) : def.pair ? `<div class="banner blue">Do ${esc((TT.testById[def.pair] || {}).name)} too, to see both papers together.</div>` : ''}
       <div class="panel"><h3>By section</h3><ul class="list">${Object.entries(res.by).map(([k, v]) => `<li><b>${esc(k)}</b>: ${v[0]} / ${v[1]}</li>`).join('')}</ul></div>
       ${nf.length ? `<div class="panel"><h3>What happens next</h3><p>These will come up in your next few practices until you've got them:</p><ul class="list">${nf.slice(0, 8).map((x) => `<li>🎯 ${esc(x)}</li>`).join('')}${nf.length > 8 ? `<li class="muted">and ${nf.length - 8} more</li>` : ''}</ul>${blank ? `<p class="small muted">${blank} question${blank > 1 ? 's were' : ' was'} left blank. ${blank > 1 ? 'They are' : 'It is'} not counted here.</p>` : ''}</div>` : ''}
       <div class="panel"><h3>Check your answers</h3><ul class="review">${review.map((x, j) => `<li><span class="${x.ok ? 'ok' : 'no'}">${x.ok ? '✓' : '✗'}</span> <b>${j + 1}.</b> ${esc(x.p)} ${x.big ? `<i>${esc(x.big)}</i>` : ''}<br><span class="muted">${def.style === 'parent' ? (x.ok ? 'Read correctly' : 'Not yet') : x.pic ? (x.ok ? 'Correct' : 'Picture answer: try this type again in practice') : `Your answer: ${esc(x.given)}${x.ok ? '' : ` · Correct answer: <b>${esc(x.right)}</b>`}`}</span>${x.work ? stepList(x.work, 'work small') : ''}</li>`).join('')}</ul></div>
       <div class="actions"><button class="btn primary big" style="max-width:420px" data-a="tests">Back to tests</button></div></div>`;
+  };
+
+  /* written comprehension: answers on paper, then a grown-up marks each one out of 2 */
+  const wparts = (w, f) => w.parts.map((p, i) => `<div class="panel"><div class="passage full ${p.passage.kind === 'poem' ? 'poem' : ''}"><h3>${esc(p.passage.title)}</h3><div class="kind">${esc(p.passage.kind)}</div>${p.passage.text.split('\n').map((l) => `<p>${esc(l)}</p>`).join('')}</div>${f(p, i)}</div>`).join('');
+  VIEWS.written = () => {
+    const w = UI.written; let n = 0;
+    return `${top(back('tests'), esc(w.test.name), '<span class="chip timer" id="wt">…</span>')}<div class="wrap"><div class="banner blue">Write your answers on paper, in full sentences. Number each one.</div>${wparts(w, (p) => `<ol class="wq" start="${n + 1}">${p.qs.map((q) => { n++; return `<li>${esc(q.q)}</li>`; }).join('')}</ol>`)}
+      <button class="btn primary big" data-a="writtendone">I've finished: grown-up, please mark</button></div>`;
+  };
+  AFTER.written = () => { clearInterval(UI.wTimer); const upd = () => { const el = document.getElementById('wt'); if (!el || !UI.written || UI.view !== 'written') return clearInterval(UI.wTimer); const left = Math.max(0, UI.written.start + UI.written.test.minutes * 60000 - now()); el.textContent = left ? `${Math.floor(left / 60000)}:${String(Math.floor((left % 60000) / 1000)).padStart(2, '0')}` : "Time's up!"; }; upd(); UI.wTimer = setInterval(upd, 1000); };
+  A.writtendone = () => { UI.written.end = UI.written.end || now(); askPin(() => go('writtenmark'), 'written'); };
+  VIEWS.writtenmark = () => {
+    const w = UI.written; let n = 0; w.marks = w.marks || {};
+    return `${top(back('written'), 'Marking')}<div class="wrap"><div class="banner">2 marks: right, and backed up from the passage or in a clear full sentence. 1 mark: the right idea. 0: not there yet. Different words are fine if the meaning is right.</div>${wparts(w, (p) => p.qs.map((q) => { const k = n++; return `<div class="wmk"><b>${k + 1}. ${esc(q.q)}</b><p class="small">Answer: <b>${esc(q.a)}</b>${q.look ? `<br>From the passage: <q>${esc(q.look)}</q>` : ''}</p><div class="chips" role="group" aria-label="Marks for question ${k + 1}">${[2, 1, 0].map((m) => `<button class="chipb ${w.marks[k] === m ? 'on' : ''}" data-a="wmset" data-k="${k}" data-m="${m}">${m}</button>`).join('')}</div></div>`; }).join(''))}
+      <button class="btn primary big" data-a="wmsave">Save marks</button></div>`;
+  };
+  A.wmset = (el) => { UI.written.marks[el.dataset.k] = Number(el.dataset.m); el.parentNode.querySelectorAll('.chipb').forEach((b) => b.classList.toggle('on', b === el)); };
+  A.wmsave = () => {
+    const w = UI.written, pr = prog(), by = {}; let n = 0, score = 0, max = 0, blank = 0;
+    for (const p of w.parts) { const t = (by[p.passage.title] = [0, 0]); for (let i = 0; i < p.qs.length; i++) { const m = w.marks[n++]; if (m == null) blank++; t[0] += m || 0; t[1] += 2; score += m || 0; max += 2; } }
+    const save = () => { pr.tests.push({ id: w.id, test: w.test.id, t: w.start, u: now(), secs: Math.round(((w.end || now()) - w.start) / 1000), score, max, by, st: Math.ceil(score / 2) }); w.parts.forEach((p) => E.seen(pr, { skillId: 'r.p.y' + p.passage.y, q: { passage: p.passage } })); St.saveProg(UI.childId); St.flush(); UI.written = null; toast(`Saved: ${score} out of ${max}.`); go('tests'); };
+    if (blank) confirmBox(`${blank} answer${blank > 1 ? 's have' : ' has'} no mark, and will count as 0. Save anyway?`, save); else save();
   };
 
   /* writing task */
@@ -6933,7 +7060,7 @@ nvr.matrix5 :: See how the first shape changes into the second. | Did it turn, f
     const w = UI.writing, t = w.test, left = Math.max(0, w.start + t.minutes * 60000 - now());
     return `${top(back('tests'), esc(t.name))}<div class="wrap"><div class="panel" style="margin-top:20px"><h2>Your writing task</h2><div class="qsub" style="font-size:24px">${esc(w.prompt)}</div>
       <p>Write your answer on paper. Plan for a few minutes first. Time left: <b class="timer" id="wt">${Math.ceil(left / 60000)} min</b></p>
-      <div class="banner">Remember: ${t.level === 8 ? 'capital letters, full stops, interesting words, and a good ending.' : 'paragraphs, varied sentences, ambitious vocabulary, and a strong ending.'}</div>
+      <div class="banner">Remember: ${t.level <= 9 ? 'capital letters, full stops, interesting words, and a good ending.' : 'paragraphs, varied sentences, ambitious vocabulary, and a strong ending.'}</div>
       <button class="btn primary big" data-a="wfinish">I've finished: grown-up, please mark</button></div></div>`;
   };
   AFTER.writing = () => { clearInterval(UI.wTimer); UI.wTimer = setInterval(() => { const el = document.getElementById('wt'); if (!el || !UI.writing) return clearInterval(UI.wTimer); const left = Math.max(0, UI.writing.start + UI.writing.test.minutes * 60000 - now()); el.textContent = left ? Math.ceil(left / 60000) + ' min' : "Time's up!"; }, 5000); };
@@ -7061,7 +7188,7 @@ nvr.matrix5 :: See how the first shape changes into the second. | Did it turn, f
         ${sw('typing', 'Type spellings on the keyboard', s.typing, 'Off: build words with letter tiles instead.')}
       </div>
       <div class="panel"><h3>Subjects</h3>${TT.SUBJECTS.map((S) => sw('subj:' + S.id, S.name, st[S.id] != null ? st[S.id] : S.on(y))).join('')}</div>
-      <div class="panel"><h3>Practice tests</h3>${sw('eightPlus', '8+ practice papers', s.eightPlus, 'Maths, English, reasoning and writing at Year 3 to 4 level.')}${sw('elevenPlus', '11+ practice papers', s.elevenPlus, 'Shows from Year 4. Grammar school (paper) and independent school (on-screen adaptive) styles.')}${sw('phonicsCheck', 'Phonics check practice', s.phonicsCheck, 'For Year 1 and 2. You mark each word as they read it.')}</div>
+      <div class="panel"><h3>Practice tests</h3>${sw('eightPlus', '8+ and 9+ papers', s.eightPlus, 'Year 2 to 5. Short papers, and full-length ones with the parts and timings that Magdalen College School, Oxford publishes.')}${sw('elevenPlus', '11+ papers', s.elevenPlus, 'Shows from Year 4. Buckinghamshire grammar schools, the ISEB Pre-Test, and shorter papers.')}${sw('phonicsCheck', 'Phonics check practice', s.phonicsCheck, 'For Year 1 and 2. You mark each word as they read it.')}</div>
       <div class="panel"><h3>Start again</h3><p class="small muted">Clears ${esc(c.name)}'s progress, stars and test results. This cannot be undone.</p><button class="btn danger" data-a="creset" data-c="${c.id}">Reset progress</button> <button class="btn danger" data-a="cremove" data-c="${c.id}">Remove ${esc(c.name)}</button></div></div>`;
   };
   AFTER.csettings = () => {

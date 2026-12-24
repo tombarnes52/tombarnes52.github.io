@@ -19,7 +19,7 @@ This repository is the live site for a family's home tutoring app, served by Git
   - `tests.js` checks the practice papers and what happens after them.
   - `tables.js` tests the times tables trainer.
   - `weekly.js` tests the weekly school spelling lists.
-  - `ui.js`, `ui-weekly.js`, `ui-teach.js`, `ui-tables.js` and `ui-close.js` are Playwright walk-throughs. They need a local build served at http://localhost:8123, for example `OUT=/tmp/b node build.js && (cd /tmp/b && python3 -m http.server 8123)`.
+  - `ui.js`, `ui-weekly.js`, `ui-teach.js`, `ui-tables.js`, `ui-tests.js` and `ui-close.js` are Playwright walk-throughs. They need a local build served at http://localhost:8123, for example `OUT=/tmp/b node build.js && (cd /tmp/b && python3 -m http.server 8123)`.
 
 ## Adding content
 Skills are registered with `TT.skill({id, subj, strand, y, title, gen})` in the subject files.
@@ -40,6 +40,12 @@ Skills are registered with `TT.skill({id, subj, strand, y, title, gen})` in the 
 - `E.applyTest` runs when a test finishes. Answers count towards each skill, and skills that were missed go on `prog.focus`; blank answers and skills well beyond the child's level don't.
 - `E.buildSession` adds up to 4 of them per practice (mode `focus`, shown as "From your test") until each is right first time twice in a row. A finished entry keeps `x` set so that syncing can't bring it back.
 - `test/tests.js` builds every paper and checks all this.
+
+## Practice papers
+- `tests.js` lists every paper in `TT.TESTS`. Styles: `paper` (go back and change answers), `adaptive` (harder or easier as you go; a section can have its own minutes), `timed`, `parent`, `writing` and `written` (comprehension answers on paper, marked by a grown-up out of 2).
+- The matched papers follow what is published, checked in December 2026. 8+ and 9+: Magdalen College School, Oxford (spelling 15 minutes, composition 30, comprehension 35, maths 45, verbal reasoning 50). Buckinghamshire: two multiple-choice papers of about 45 minutes, with verbal counting for half, and maths and non-verbal a quarter each. ISEB Pre-Test: maths 40, English 40, verbal 25, non-verbal 30. Check these again each year. Numbers of questions are our estimate.
+- Never present these as real or official papers, and never copy questions from published ones.
+- `TT.toMC` turns a number question into multiple choice with likely slips as wrong answers; `q.src` keeps the original for the working.
 
 ## Times tables trainer
 - `tables.js` holds the logic and `ui.js` the screens. Each of the 66 facts (2 to 12, 7 × 8 the same as 8 × 7) has its own record in `prog.tt`, with a box from 0 to 5 that decides when it comes back. Known means box 3 or more: right and quick (8 seconds in Year 2, 7 in Year 3, 6 from Year 4).

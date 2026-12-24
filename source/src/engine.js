@@ -223,7 +223,7 @@
   /* a question the child has not had this session, and not lately either; when a skill has run out of
      new ones, the one seen longest ago. rec.q holds the last few fingerprints for each skill. */
   E.fresh = function (skill, r, ctx, prog, used) {
-    const rec = prog && prog.sk[skill.id], recent = (rec && rec.q) || [];
+    const rec = prog && prog.sk[skill.id], recent = ((rec && rec.q) || []).concat(skill.passages && prog && prog.ps ? prog.ps.filter((x) => !((rec && rec.q) || []).includes(x)) : []);
     let best = null, bestAge = -1;
     for (let i = 0; i < 24; i++) {
       const q = E.gen(skill, r, ctx);
@@ -240,8 +240,10 @@
     return best;
   };
   E.seen = function (prog, item) {
-    const rec = prog.sk[item.skillId]; if (!rec || !item.q) return;
-    const h = E.sig(item.skillId, item.q);
+    if (!item.q) return;
+    const h = E.sig(item.skillId, item.q), rec = prog.sk[item.skillId];
+    if (item.q.passage) prog.ps = (prog.ps || []).filter((x) => x !== h).concat(h).slice(-40); // passages read anywhere, tests included
+    if (!rec) return;
     rec.q = (rec.q || []).filter((x) => x !== h).concat(h).slice(item.grp ? -30 : -14);
   };
 
@@ -663,6 +665,7 @@
     if (a.les || b.les) { out.les = {}; for (const k of new Set(Object.keys(a.les || {}).concat(Object.keys(b.les || {})))) out.les[k] = Math.max((a.les || {})[k] || 0, (b.les || {})[k] || 0); }
     if (a.tt || b.tt) { out.tt = {}; for (const k of new Set(Object.keys(a.tt || {}).concat(Object.keys(b.tt || {})))) { const x = (a.tt || {})[k], y = (b.tt || {})[k]; out.tt[k] = !x ? y : !y ? x : (y.t || 0) > (x.t || 0) ? y : (x.t || 0) > (y.t || 0) ? x : (y.n || 0) > (x.n || 0) ? y : x; } }
     if (a.focus || b.focus) out.focus = uni(a.focus, b.focus);
+    if (a.ps || b.ps) { const [o, n] = (a.lp || 0) > (b.lp || 0) ? [b, a] : [a, b]; out.ps = (o.ps || []).filter((x) => !(n.ps || []).includes(x)).concat(n.ps || []).slice(-40); }
     if (a.lp || b.lp) out.lp = Math.max(a.lp || 0, b.lp || 0);
     out.ck = {};
     for (const k of new Set(Object.keys(a.ck || {}).concat(Object.keys(b.ck || {})))) out.ck[k] = Math.max((a.ck || {})[k] || 0, (b.ck || {})[k] || 0);

@@ -739,24 +739,33 @@
   /* ---------------- tests ---------------- */
   A.tests = () => go('tests');
   VIEWS.tests = () => {
-    const c = kid(), list = TT.testsFor(c), pr = prog();
+    const c = kid(), list = TT.testsFor(c).filter((t) => !t.audio || tts.ok), pr = prog(), bk = TT.bucksScore(pr.tests);
     const groups = [...new Set(list.map((t) => t.group))];
-    return `${top(back(), 'Practice tests')}<div class="wrap">${groups.map((g) => `<h2 style="margin-top:20px">${esc(g)}</h2><div class="testlist">${list.filter((t) => t.group === g).map((t) => { const last = pr.tests.filter((x) => x.test === t.id).slice(-1)[0]; return `<div class="testitem"><div><h3>${esc(t.name)}</h3><p>${esc(t.desc)}${last ? ` Last time: <b>${last.max ? last.score + '/' + last.max : '—'}</b> on ${fmtDate(last.t)}.` : ''}</p></div><button class="btn primary" data-a="testintro" data-id="${t.id}">Start</button></div>`; }).join('')}</div>`).join('') || '<p class="muted">No practice tests are switched on. A grown-up can turn them on in settings.</p>'}</div>`;
+    return `${top(back(), 'Practice tests')}<div class="wrap">${groups.map((g) => `<h2 style="margin-top:20px">${esc(g)}</h2>${/Buckingham/.test(g) && bk ? bucksHtml(bk) : ''}<div class="testlist">${list.filter((t) => t.group === g).map((t) => { const last = pr.tests.filter((x) => x.test === t.id).slice(-1)[0]; return `<div class="testitem"><div><h3>${esc(t.name)}</h3><p>${esc(t.desc)}${last ? ` Last time: <b>${last.max ? last.score + '/' + last.max : '—'}</b> on ${fmtDate(last.t)}.` : ''}</p></div><button class="btn primary" data-a="testintro" data-id="${t.id}">Start</button></div>`; }).join('')}</div>`).join('') || '<p class="muted">No practice tests are switched on. A grown-up can turn them on in settings.</p>'}${groups.length ? '<p class="small muted" style="margin-top:18px">These papers were written for this app. They follow the parts and timings that schools and councils publish, but they are not real or official papers. Where the number of questions is not published, it is our best estimate.</p>' : ''}</div>`;
   };
+  const bucksHtml = (b) => `<div class="banner blue"><b>Both papers together: ${b.total}%</b> (verbal ${b.verbal}%, counted as half; maths ${b.maths}% and non-verbal ${b.nonverbal}%, a quarter each). The real test turns marks into a score adjusted for age, where 121 is the qualifying score, so this percentage can't be compared with it.</div>`;
   A.testintro = (el) => go('testintro', { id: el.dataset.id });
   VIEWS.testintro = () => {
     const t = TT.testById[UI.p.id];
-    const tips = { paper: 'You can move between questions and change your answers before you finish.', adaptive: 'Each question is chosen for you. When you get one right, the next is harder. You cannot go back, so take your time.', timed: 'Each question disappears after 6 seconds. Type the answer and press Save. Do not worry if you miss one.', parent: 'Read each word out loud to your grown-up. Alien words are made-up words: just sound them out.', writing: 'You will need paper and a pencil. When the time is up, a grown-up will mark it with a checklist.' };
+    const tips = { written: 'Read each passage, then write your answers on paper in full sentences. Use words from the passage to back them up. A grown-up marks them at the end.', paper: 'You can move between questions and change your answers before you finish.', adaptive: 'Each question is chosen for you. When you get one right, the next is harder. You cannot go back, so take your time.', timed: 'Each question disappears after 6 seconds. Type the answer and press Save. Do not worry if you miss one.', parent: 'Read each word out loud to your grown-up. Alien words are made-up words: just sound them out.', writing: 'You will need paper and a pencil. When the time is up, a grown-up will mark it with a checklist.' };
     return `${top(back('tests'), esc(t.name))}<div class="wrap"><div class="panel" style="margin-top:20px"><h2>${esc(t.name)}</h2><p>${esc(t.desc)}</p><div class="banner blue">${tips[t.style]}</div>${t.minutes ? `<p class="muted">Time: ${t.minutes} minutes${t.style === 'timed' ? ' (about)' : ''}.</p>` : ''}<button class="btn primary big" data-a="teststart" data-id="${t.id}">I'm ready, start!</button></div></div>`;
   };
   A.teststart = (el) => {
     const t = TT.testById[el.dataset.id], c = kid(), r = TT.R(), y = TT.childYear(c);
     if (t.style === 'writing') { const list = TT.WRITING[t.level]; UI.writing = { test: t, prompt: r.pick(list), start: now() }; return go('writing'); }
+    if (t.style === 'written') { UI.written = { test: t, id: TT.uid(), parts: TT.writtenPaper(r, t, y, prog()), start: now() }; return go('written'); }
     let items = [];
     if (t.style === 'adaptive') items = [];
     else items = t.build(r, { year: y, prog: prog(), child: c });
     UI.ses = { id: TT.uid(), kind: 'test', def: t, items, i: 0, ans: [], start: now(), st: {}, r, lvl: Math.max(3, Math.min(6, y)), sec: 0, secN: 0, levels: [], used: new Set() };
-    if (t.style === 'adaptive') { const first = TT.adaptiveNext(r, t, 0, UI.ses.lvl, prog(), UI.ses.used); UI.ses.items.push(first); UI.ses.total = t.sections.reduce((a, s) => a + s[2], 0); }
+    if (t.style === 'adaptive') {
+      const s = UI.ses; s.queue = [];
+      // reading passages come first and are not adaptive
+      for (let k = 0; k < (t.passages || 0); k++) for (let g = 0; g < 20; g++) { const its = TT.passageItems(r, [Math.min(6, y + (k ? 1 : 0))], 5, 'Reading', prog()); if (!s.queue.some((x) => x.q.passage.title === its[0].q.passage.title)) { s.queue.push(...its); break; } }
+      s.pre = s.queue.length; s.total = s.pre + t.sections.reduce((a, x) => a + x[2], 0);
+      s.items.push(s.queue.length ? s.queue.shift() : TT.adaptiveNext(r, t, 0, s.lvl, prog(), s.used));
+      if (t.sections[0][3]) s.secEnd = now() + t.sections[0][3] * 60000;
+    }
     UI.ses.deadline = now() + t.minutes * 60000;
     UI.ses.timer = setInterval(testTick, 1000);
     if (t.style === 'timed') UI.ses.qDeadline = now() + t.perQ * 1000;
@@ -764,10 +773,10 @@
   };
   function testTick() {
     const s = UI.ses; if (!s || s.kind !== 'test' || UI.view !== 'test') return;
-    const left = Math.max(0, s.deadline - now());
+    const left = Math.max(0, (s.secEnd || s.deadline) - now());
     const el = document.getElementById('tmr'); if (el) { el.textContent = s.def.style === 'timed' ? Math.max(0, Math.ceil((s.qDeadline - now()) / 1000)) + 's' : `${Math.floor(left / 60000)}:${String(Math.floor((left % 60000) / 1000)).padStart(2, '0')}`; el.classList.toggle('low', left < 120000); }
     if (s.def.style === 'timed' && now() >= s.qDeadline) { testSave(s.st.v || '', true); return; }
-    if (left <= 0) { toast("Time's up!"); finishTest(); }
+    if (left <= 0) { if (s.secEnd) return nextSection(); toast("Time's up!"); finishTest(); }
   }
   VIEWS.test = () => {
     const s = UI.ses, t = s.def, it = s.items[s.i], q = it.q;
@@ -779,7 +788,7 @@
       ${t.style === 'paper' ? `<div class="actions"><button class="btn" data-a="tprev" ${s.i === 0 ? 'disabled' : ''}>← Back</button><button class="btn blue" data-a="tnext">${s.i + 1 === s.items.length ? 'Review' : 'Next →'}</button></div>${nav}<div class="actions"><button class="btn primary" data-a="tfinish">Finish test</button></div>` : ''}
       ${t.style === 'adaptive' && st.sel ? '<div class="actions"><button class="btn primary big" data-a="tconfirm">Next →</button></div>' : ''}</div></div>`;
   };
-  AFTER.test = () => { testTick(); passageBox(); AFTER.play2(); };
+  AFTER.test = () => { testTick(); passageBox(); const s = UI.ses, q = curQ(); if (q && q.speak && tts.ok && !s.st.spoken && !s.ans[s.i]) { s.st.spoken = true; tts.speak(q.say || q.speak); } AFTER.play2(); };
   AFTER.play2 = () => { const ti = document.getElementById('ti'); if (ti) { ti.focus(); ti.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); A.tcheck(); } }; } };
   function testChoose(k) {
     const s = UI.ses; s.st.sel = k;
@@ -796,11 +805,16 @@
   function advanceTest() {
     const s = UI.ses, t = s.def;
     if (t.style === 'adaptive') {
+      if (s.i < s.pre) { // still in the reading passages
+        const nq = s.queue.length ? s.queue.shift() : TT.adaptiveNext(s.r, t, 0, s.lvl, prog(), s.used);
+        if (!nq) return finishTest();
+        s.items.push(nq); s.i++; s.st = {}; return render();
+      }
       const it = s.items[s.i], ok = TT.check(it.q, s.ans[s.i]);
       s.levels.push(s.lvl);
       s.lvl = Math.max(3, Math.min(6, s.lvl + (ok ? 1 : -1)));
       s.secN++;
-      if (s.secN >= t.sections[s.sec][2]) { s.sec++; s.secN = 0; }
+      if (s.secN >= t.sections[s.sec][2]) { s.sec++; s.secN = 0; if (s.sec < t.sections.length && t.sections[s.sec][3]) s.secEnd = now() + t.sections[s.sec][3] * 60000; }
       if (s.sec >= t.sections.length) return finishTest();
       const nx = TT.adaptiveNext(s.r, t, s.sec, s.lvl, prog(), s.used);
       if (!nx) return finishTest();
@@ -811,10 +825,25 @@
     if (t.style === 'timed') s.qDeadline = now() + t.perQ * 1000;
     render();
   }
-  A.tnext = () => { const s = UI.ses; if (s.i + 1 < s.items.length) { s.i++; s.st = {}; render(); } else A.tfinish(); };
-  A.tprev = () => { const s = UI.ses; if (s.i > 0) { s.i--; s.st = {}; render(); } };
-  A.tgo = (el) => { const s = UI.ses; s.i = Number(el.dataset.j); s.st = {}; render(); };
-  A.tfinish = () => { const s = UI.ses, left = s.items.filter((_, j) => s.ans[j] == null || s.ans[j] === '').length; confirmBox(left ? `You have ${left} question${left > 1 ? 's' : ''} without an answer. Finish anyway?` : 'Finish the test and see your score?', finishTest, () => render()); };
+  // when a timed section runs out, go on to the next one; the unanswered question is dropped
+  function nextSection() {
+    const s = UI.ses, t = s.def, was = t.sections[s.sec];
+    s.total -= was[2] - s.secN; s.sec++; s.secN = 0; s.items.pop();
+    const nx = s.sec < t.sections.length ? TT.adaptiveNext(s.r, t, s.sec, s.lvl, prog(), s.used) : null;
+    if (!nx) { toast("Time's up!"); s.i = Math.max(0, s.items.length - 1); return finishTest(); }
+    s.items.push(nx); s.i = s.items.length - 1; s.st = {}; s.secEnd = now() + t.sections[s.sec][3] * 60000;
+    toast(`Time's up for ${was[0].toLowerCase()}. Next: ${nx.sec.toLowerCase()}.`); render();
+  }
+  // keep a typed answer when the child moves on without pressing Save answer
+  function keepTyped() {
+    const s = UI.ses, q = curQ(); if (!s || !q || s.def.style !== 'paper') return;
+    const ti = document.getElementById('ti'), v = q.type === 'text' ? (ti ? ti.value.trim() : '') : q.type === 'number' ? String(s.st.v || '').trim() : '';
+    if (v) s.ans[s.i] = v;
+  }
+  A.tnext = () => { keepTyped(); const s = UI.ses; if (s.i + 1 < s.items.length) { s.i++; s.st = {}; render(); } else A.tfinish(); };
+  A.tprev = () => { keepTyped(); const s = UI.ses; if (s.i > 0) { s.i--; s.st = {}; render(); } };
+  A.tgo = (el) => { keepTyped(); const s = UI.ses; s.i = Number(el.dataset.j); s.st = {}; render(); };
+  A.tfinish = () => { keepTyped(); const s = UI.ses, left = s.items.filter((_, j) => s.ans[j] == null || s.ans[j] === '').length; confirmBox(left ? `You have ${left} question${left > 1 ? 's' : ''} without an answer. Finish anyway?` : 'Finish the test and see your score?', finishTest, () => render()); };
   function finishTest() {
     const s = UI.ses, t = s.def, c = kid(), pr = prog();
     clearInterval(s.timer);
@@ -826,7 +855,7 @@
       const given = s.ans[j] == null || s.ans[j] === '' ? '—' : it.q.type === 'choice' ? plain((it.q.options.find((o) => o.k === s.ans[j]) || {}).h) || (it.q.options.find((o) => o.k === s.ans[j]) || {}).t : Array.isArray(s.ans[j]) ? s.ans[j].join(', ') : s.ans[j];
       const right = it.q.type === 'choice' ? plain((it.q.options.find((o) => o.k === it.q.answer) || {}).h) || TT.answerText(it.q) : TT.answerText(it.q);
       const pp = plain(it.q.ph) || it.q.prompt || '', bb = String(it.q.big || it.q.sub || '');
-      return { p: pp, big: bb && !pp.includes(bb) ? bb : '', ok, given, right, pic: it.q.type === 'choice' && !!(it.q.options[0] || {}).h, work: ok || t.style === 'parent' ? null : TT.working(it.skillId, it.q) || (it.q.look ? ['Look back here: ' + it.q.look] : workFor(it.skillId, it.q)) };
+      return { p: pp, big: bb && !pp.includes(bb) ? bb : '', ok, given, right, pic: it.q.type === 'choice' && !!(it.q.options[0] || {}).h, work: ok || t.style === 'parent' ? null : TT.working(it.skillId, it.q.src || it.q) || (it.q.look ? ['Look back here: ' + it.q.look] : workFor(it.skillId, it.q)) };
     });
     const max = t.style === 'adaptive' ? s.items.length : s.items.length;
     const res = { id: s.id, test: t.id, t: s.start, u: now(), secs: Math.round((now() - s.start) / 1000), score, max, by, st: Math.ceil(score / 2), lvl: s.levels.length ? Math.round((10 * s.levels.reduce((a, b) => a + b, 0)) / s.levels.length) / 10 : undefined };
@@ -844,10 +873,33 @@
   VIEWS.testdone = () => {
     const { res, review, def, next } = UI.result, nf = ((next && next.focus) || []).map((id) => TT.skillById[id].title), blank = review.filter((x) => x.given === '—').length;
     return `${top('', 'Test finished')}<div class="wrap"><div class="done">${TT.S.pip('happy')}<h1>${res.score} out of ${res.max}</h1><p class="muted">${pct(res.score, res.max)}% · ${minutes(res.secs * 1000)} minute${minutes(res.secs * 1000) === 1 ? '' : 's'}${res.lvl ? ` · average level reached: Year ${res.lvl}` : ''}</p></div>
+      ${def.id.startsWith('bucks') && TT.bucksScore(prog().tests) ? bucksHtml(TT.bucksScore(prog().tests)) : def.pair ? `<div class="banner blue">Do ${esc((TT.testById[def.pair] || {}).name)} too, to see both papers together.</div>` : ''}
       <div class="panel"><h3>By section</h3><ul class="list">${Object.entries(res.by).map(([k, v]) => `<li><b>${esc(k)}</b>: ${v[0]} / ${v[1]}</li>`).join('')}</ul></div>
       ${nf.length ? `<div class="panel"><h3>What happens next</h3><p>These will come up in your next few practices until you've got them:</p><ul class="list">${nf.slice(0, 8).map((x) => `<li>🎯 ${esc(x)}</li>`).join('')}${nf.length > 8 ? `<li class="muted">and ${nf.length - 8} more</li>` : ''}</ul>${blank ? `<p class="small muted">${blank} question${blank > 1 ? 's were' : ' was'} left blank. ${blank > 1 ? 'They are' : 'It is'} not counted here.</p>` : ''}</div>` : ''}
       <div class="panel"><h3>Check your answers</h3><ul class="review">${review.map((x, j) => `<li><span class="${x.ok ? 'ok' : 'no'}">${x.ok ? '✓' : '✗'}</span> <b>${j + 1}.</b> ${esc(x.p)} ${x.big ? `<i>${esc(x.big)}</i>` : ''}<br><span class="muted">${def.style === 'parent' ? (x.ok ? 'Read correctly' : 'Not yet') : x.pic ? (x.ok ? 'Correct' : 'Picture answer: try this type again in practice') : `Your answer: ${esc(x.given)}${x.ok ? '' : ` · Correct answer: <b>${esc(x.right)}</b>`}`}</span>${x.work ? stepList(x.work, 'work small') : ''}</li>`).join('')}</ul></div>
       <div class="actions"><button class="btn primary big" style="max-width:420px" data-a="tests">Back to tests</button></div></div>`;
+  };
+
+  /* written comprehension: answers on paper, then a grown-up marks each one out of 2 */
+  const wparts = (w, f) => w.parts.map((p, i) => `<div class="panel"><div class="passage full ${p.passage.kind === 'poem' ? 'poem' : ''}"><h3>${esc(p.passage.title)}</h3><div class="kind">${esc(p.passage.kind)}</div>${p.passage.text.split('\n').map((l) => `<p>${esc(l)}</p>`).join('')}</div>${f(p, i)}</div>`).join('');
+  VIEWS.written = () => {
+    const w = UI.written; let n = 0;
+    return `${top(back('tests'), esc(w.test.name), '<span class="chip timer" id="wt">…</span>')}<div class="wrap"><div class="banner blue">Write your answers on paper, in full sentences. Number each one.</div>${wparts(w, (p) => `<ol class="wq" start="${n + 1}">${p.qs.map((q) => { n++; return `<li>${esc(q.q)}</li>`; }).join('')}</ol>`)}
+      <button class="btn primary big" data-a="writtendone">I've finished: grown-up, please mark</button></div>`;
+  };
+  AFTER.written = () => { clearInterval(UI.wTimer); const upd = () => { const el = document.getElementById('wt'); if (!el || !UI.written || UI.view !== 'written') return clearInterval(UI.wTimer); const left = Math.max(0, UI.written.start + UI.written.test.minutes * 60000 - now()); el.textContent = left ? `${Math.floor(left / 60000)}:${String(Math.floor((left % 60000) / 1000)).padStart(2, '0')}` : "Time's up!"; }; upd(); UI.wTimer = setInterval(upd, 1000); };
+  A.writtendone = () => { UI.written.end = UI.written.end || now(); askPin(() => go('writtenmark'), 'written'); };
+  VIEWS.writtenmark = () => {
+    const w = UI.written; let n = 0; w.marks = w.marks || {};
+    return `${top(back('written'), 'Marking')}<div class="wrap"><div class="banner">2 marks: right, and backed up from the passage or in a clear full sentence. 1 mark: the right idea. 0: not there yet. Different words are fine if the meaning is right.</div>${wparts(w, (p) => p.qs.map((q) => { const k = n++; return `<div class="wmk"><b>${k + 1}. ${esc(q.q)}</b><p class="small">Answer: <b>${esc(q.a)}</b>${q.look ? `<br>From the passage: <q>${esc(q.look)}</q>` : ''}</p><div class="chips" role="group" aria-label="Marks for question ${k + 1}">${[2, 1, 0].map((m) => `<button class="chipb ${w.marks[k] === m ? 'on' : ''}" data-a="wmset" data-k="${k}" data-m="${m}">${m}</button>`).join('')}</div></div>`; }).join(''))}
+      <button class="btn primary big" data-a="wmsave">Save marks</button></div>`;
+  };
+  A.wmset = (el) => { UI.written.marks[el.dataset.k] = Number(el.dataset.m); el.parentNode.querySelectorAll('.chipb').forEach((b) => b.classList.toggle('on', b === el)); };
+  A.wmsave = () => {
+    const w = UI.written, pr = prog(), by = {}; let n = 0, score = 0, max = 0, blank = 0;
+    for (const p of w.parts) { const t = (by[p.passage.title] = [0, 0]); for (let i = 0; i < p.qs.length; i++) { const m = w.marks[n++]; if (m == null) blank++; t[0] += m || 0; t[1] += 2; score += m || 0; max += 2; } }
+    const save = () => { pr.tests.push({ id: w.id, test: w.test.id, t: w.start, u: now(), secs: Math.round(((w.end || now()) - w.start) / 1000), score, max, by, st: Math.ceil(score / 2) }); w.parts.forEach((p) => E.seen(pr, { skillId: 'r.p.y' + p.passage.y, q: { passage: p.passage } })); St.saveProg(UI.childId); St.flush(); UI.written = null; toast(`Saved: ${score} out of ${max}.`); go('tests'); };
+    if (blank) confirmBox(`${blank} answer${blank > 1 ? 's have' : ' has'} no mark, and will count as 0. Save anyway?`, save); else save();
   };
 
   /* writing task */
@@ -855,7 +907,7 @@
     const w = UI.writing, t = w.test, left = Math.max(0, w.start + t.minutes * 60000 - now());
     return `${top(back('tests'), esc(t.name))}<div class="wrap"><div class="panel" style="margin-top:20px"><h2>Your writing task</h2><div class="qsub" style="font-size:24px">${esc(w.prompt)}</div>
       <p>Write your answer on paper. Plan for a few minutes first. Time left: <b class="timer" id="wt">${Math.ceil(left / 60000)} min</b></p>
-      <div class="banner">Remember: ${t.level === 8 ? 'capital letters, full stops, interesting words, and a good ending.' : 'paragraphs, varied sentences, ambitious vocabulary, and a strong ending.'}</div>
+      <div class="banner">Remember: ${t.level <= 9 ? 'capital letters, full stops, interesting words, and a good ending.' : 'paragraphs, varied sentences, ambitious vocabulary, and a strong ending.'}</div>
       <button class="btn primary big" data-a="wfinish">I've finished: grown-up, please mark</button></div></div>`;
   };
   AFTER.writing = () => { clearInterval(UI.wTimer); UI.wTimer = setInterval(() => { const el = document.getElementById('wt'); if (!el || !UI.writing) return clearInterval(UI.wTimer); const left = Math.max(0, UI.writing.start + UI.writing.test.minutes * 60000 - now()); el.textContent = left ? Math.ceil(left / 60000) + ' min' : "Time's up!"; }, 5000); };
@@ -983,7 +1035,7 @@
         ${sw('typing', 'Type spellings on the keyboard', s.typing, 'Off: build words with letter tiles instead.')}
       </div>
       <div class="panel"><h3>Subjects</h3>${TT.SUBJECTS.map((S) => sw('subj:' + S.id, S.name, st[S.id] != null ? st[S.id] : S.on(y))).join('')}</div>
-      <div class="panel"><h3>Practice tests</h3>${sw('eightPlus', '8+ practice papers', s.eightPlus, 'Maths, English, reasoning and writing at Year 3 to 4 level.')}${sw('elevenPlus', '11+ practice papers', s.elevenPlus, 'Shows from Year 4. Grammar school (paper) and independent school (on-screen adaptive) styles.')}${sw('phonicsCheck', 'Phonics check practice', s.phonicsCheck, 'For Year 1 and 2. You mark each word as they read it.')}</div>
+      <div class="panel"><h3>Practice tests</h3>${sw('eightPlus', '8+ and 9+ papers', s.eightPlus, 'Year 2 to 5. Short papers, and full-length ones with the parts and timings that Magdalen College School, Oxford publishes.')}${sw('elevenPlus', '11+ papers', s.elevenPlus, 'Shows from Year 4. Buckinghamshire grammar schools, the ISEB Pre-Test, and shorter papers.')}${sw('phonicsCheck', 'Phonics check practice', s.phonicsCheck, 'For Year 1 and 2. You mark each word as they read it.')}</div>
       <div class="panel"><h3>Start again</h3><p class="small muted">Clears ${esc(c.name)}'s progress, stars and test results. This cannot be undone.</p><button class="btn danger" data-a="creset" data-c="${c.id}">Reset progress</button> <button class="btn danger" data-a="cremove" data-c="${c.id}">Remove ${esc(c.name)}</button></div></div>`;
   };
   AFTER.csettings = () => {

@@ -10,6 +10,18 @@ for (const t of TT.TESTS.filter((x) => x.build)) for (let k = 0; k < 25; k++) {
   if (sigs.size !== its.length) { bad++; console.log('FAIL', t.id, 'repeats a question', its.length - sigs.size); }
   if (its.some((x) => !TT.skillById[x.skillId] || !x.q)) { bad++; console.log('FAIL', t.id, 'unknown skill'); }
 }
+// adaptive tests: enough different questions at every level, all multiple choice
+for (const t of TT.TESTS.filter((x) => x.sections)) for (let k = 0; k < 6; k++) {
+  const r = TT.R(TT.mulberry(k + 40)), used = new Set(), prog = E.newProgress(), seen = new Set(), sk = {}; let lvl = 4 + (k % 3), n = 0, rep = 0;
+  t.sections.forEach((sec, i) => { for (let q = 0; q < sec[2]; q++) { const it = TT.adaptiveNext(r, t, i, lvl, prog, used); if (!it) { bad++; console.log('FAIL', t.id, 'ran out'); return; } n++; if (it.q.type !== 'choice' || it.q.options.length < 2) { bad++; console.log('FAIL', t.id, it.skillId, 'not multiple choice'); } const s = E.sig(it.skillId, it.q.src || it.q); if (seen.has(s)) rep++; seen.add(s); sk[it.skillId] = (sk[it.skillId] || 0) + 1; lvl = Math.max(3, Math.min(6, lvl + (r.f() < 0.6 ? 1 : -1))); } });
+  if (rep > 1) { bad++; console.log('FAIL', t.id, 'repeats', rep, 'of', n); }
+  if (Math.max(...Object.values(sk)) > Math.max(5, n / 4)) { bad++; console.log('FAIL', t.id, 'leans on one kind of question', JSON.stringify(sk)); }
+}
+// number questions turned into multiple choice: right answer present once, options all different
+{ const r = TT.R(TT.mulberry(77)); let n = 0; for (const s of TT.skills.filter((x) => x.subj === 'maths' && x.y >= 3)) for (let i = 0; i < 60; i++) { const q = s.gen(r, { year: 5 }); if (!q || q.type !== 'number') continue; const m = TT.toMC(r, q); if (!m) continue; n++; const right = m.options.find((o) => o.k === m.answer).t, ts = m.options.map((o) => String(o.t)); if (String(right) !== String(TT.answerText(q)) || new Set(ts).size !== ts.length || ts.some((x) => /NaN|undefined|\d\.\d{4}/.test(x))) { bad++; console.log('FAIL toMC', s.id, q.prompt, ts.join(' / ')); } }
+  console.log(`ok   ${n} maths questions turned into multiple choice`); }
+// written comprehension papers
+for (let k = 0; k < 40; k++) { const w = TT.writtenPaper(TT.R(TT.mulberry(k)), TT.testById['jr.comp'], 2 + (k % 4), E.newProgress()); if (w.length !== 2 || w.some((x) => x.qs.length < 3 || x.qs.some((q) => !q.a))) { bad++; console.log('FAIL written paper', w.map((x) => x.passage.title + ' ' + x.qs.length)); } }
 console.log(bad ? bad + ' problems' : `ok   ${TT.TESTS.filter((x) => x.build).length} papers build at every year they are offered`);
 // two papers running do not share questions or the passage
 { const child = { id: 'x', year: 3, yearSetAt: t0, settings: {} }, prog = E.newProgress(), r = TT.R(TT.mulberry(4)); let same = 0; const seen = new Set();
