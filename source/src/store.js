@@ -52,7 +52,16 @@
     St.saveFamily(); St.saveProg(c.id);
     return c;
   };
-  St.removeChild = function (id) { const f = St.data.family; f.children = f.children.filter((c) => c.id !== id); f.removed = (f.removed || []).concat(id); St.saveFamily(); };
+  // removes the child and deletes their progress here and in the family's cloud data
+  St.removeChild = function (id) {
+    const f = St.data.family; f.children = f.children.filter((c) => c.id !== id); f.removed = (f.removed || []).concat(id);
+    dropKid(id); St.saveFamily();
+  };
+  const isRemoved = (id) => (St.data.family.removed || []).includes(id);
+  function dropKid(id) {
+    delete St.data.prog[id]; St.dirty.kids.delete(id);
+    if (fb && St.sync.user) { try { const p = fb.F.deleteDoc(fb.F.doc(fb.db, 'families', St.sync.user.uid, 'kids', id)); if (p && p.catch) p.catch((e) => console.warn('delete failed', e)); } catch (e) { console.warn('delete failed', e); } }
+  }
 
   /* ---------- backup ---------- */
   St.exportJSON = () => JSON.stringify({ app: 'learning-tutor', v: 1, at: new Date().toISOString(), family: St.data.family, prog: St.data.prog });
@@ -60,6 +69,9 @@
     const d = JSON.parse(txt);
     if (!d || !d.family || !d.prog) throw new Error('That file is not a tutor backup.');
     const fam = St.data.family;
+    // a child removed since the backup was made comes back as a new child, so the removal can't delete them again
+    for (const c of d.family.children) if (isRemoved(c.id)) { const nid = TT.uid(); if (d.prog[c.id]) { d.prog[nid] = d.prog[c.id]; } delete d.prog[c.id]; c.id = nid; c.u = Date.now(); }
+    for (const id in d.prog) if (isRemoved(id)) delete d.prog[id];
     for (const c of d.family.children) if (!fam.children.find((x) => x.id === c.id)) fam.children.push(c);
     if (!fam.pin && d.family.pin) fam.pin = d.family.pin;
     for (const id in d.prog) St.data.prog[id] = E.mergeProgress(St.data.prog[id], d.prog[id]);
@@ -97,13 +109,21 @@
     if (!fb || !St.sync.user) return;
     clearTimeout(pushT);
     const { db, F } = fb, uid = St.sync.user.uid;
+    const famDirty = St.dirty.family, kids = [...St.dirty.kids].filter((id) => !isRemoved(id));
+    St.dirty.family = false; St.dirty.kids.clear();
     try {
       setStatus('syncing');
-      if (St.dirty.family) { St.dirty.family = false; await F.setDoc(F.doc(db, 'families', uid), { json: JSON.stringify(St.data.family), u: St.data.family.u || Date.now() }); }
-      const kids = [...St.dirty.kids]; St.dirty.kids.clear();
-      for (const id of kids) { const p = St.data.prog[id]; if (p) await F.setDoc(F.doc(db, 'families', uid, 'kids', id), { json: JSON.stringify(p), u: Date.now() }); }
+      if (famDirty) await F.setDoc(F.doc(db, 'families', uid), { json: JSON.stringify(St.data.family), u: St.data.family.u || Date.now() });
+      while (kids.length) { const id = kids[0], p = St.data.prog[id]; if (p) await F.setDoc(F.doc(db, 'families', uid, 'kids', id), { json: JSON.stringify(p), u: Date.now() }); kids.shift(); }
       setStatus(G.navigator && G.navigator.onLine === false ? 'offline' : 'synced');
-    } catch (e) { console.warn('push failed', e); setStatus('error', e.message); }
+    } catch (e) {
+      // keep whatever didn't save marked as unsaved, and try again shortly
+      console.warn('push failed', e);
+      if (famDirty) St.dirty.family = true;
+      kids.forEach((id) => St.dirty.kids.add(id));
+      setStatus('error', e.message);
+      clearTimeout(pushT); pushT = setTimeout(St.pushNow, 60000);
+    }
   };
 
   St.startSync = async function () {
@@ -147,9 +167,11 @@
     const changedRemote = canon(merged) !== canon(Object.assign(blankFamily(), remote));
     St.data.family = merged;
     for (const c of merged.children) if (!St.data.prog[c.id]) St.data.prog[c.id] = E.newProgress();
+    for (const id of removed) if (St.data.prog[id]) { delete St.data.prog[id]; St.dirty.kids.delete(id); }
     if (changedRemote) { St.data.family.u = Date.now(); St.dirty.family = true; }
   }
   function mergeKid(id, remote) {
+    if (isRemoved(id)) { dropKid(id); return; }
     const local = St.data.prog[id];
     const merged = E.mergeProgress(local, remote);
     St.data.prog[id] = merged;
@@ -166,7 +188,7 @@
       const ks = await F.getDocs(F.collection(db, 'families', uid, 'kids'));
       const seen = new Set();
       ks.forEach((d) => { seen.add(d.id); mergeKid(d.id, JSON.parse(d.data().json)); });
-      for (const id in St.data.prog) if (!seen.has(id)) St.dirty.kids.add(id);
+      for (const id of Object.keys(St.data.prog)) { if (isRemoved(id)) delete St.data.prog[id]; else if (!seen.has(id)) St.dirty.kids.add(id); }
       St.persist();
       await St.pushNow();
       St.emit('remote');
@@ -182,7 +204,7 @@
     unsub.push(F.onSnapshot(F.collection(db, 'families', uid, 'kids'), (qs) => {
       if (qs.metadata.hasPendingWrites) return;
       let changed = false;
-      qs.docChanges().forEach((ch) => { if (ch.type === 'removed') return; const before = canon(St.data.prog[ch.doc.id] || null); mergeKid(ch.doc.id, JSON.parse(ch.doc.data().json)); if (canon(St.data.prog[ch.doc.id]) !== before) changed = true; });
+      qs.docChanges().forEach((ch) => { if (ch.type === 'removed') return; const before = canon(St.data.prog[ch.doc.id] || null); mergeKid(ch.doc.id, JSON.parse(ch.doc.data().json)); if (canon(St.data.prog[ch.doc.id] || null) !== before) changed = true; });
       if (changed) { St.persist(); St.emit('remote'); St.schedulePush(); }
     }, () => {}));
   };
@@ -203,6 +225,7 @@
   St.signOut = async () => { await St.pushNow(); await fb.AU.signOut(fb.auth); };
   St.hasCloud = () => !!fb;
   St._mergeFamily = mergeFamily; St._canon = canon;
+  St._useFb = (x, user) => { fb = x; St.sync.user = user; }; // for tests: a stand-in Firebase
 
   // Natural read-aloud voice: a Cloud Function (source/server) returns MP3 audio as base64
   let speakFn = null;

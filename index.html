@@ -940,6 +940,40 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
     return null;
   };
 
+  /* a short fingerprint of a question, so the same one isn't shown twice.
+     Passages (question groups) are identified by their title. */
+  const hash = (x) => { let h = 5381; x = String(x); for (let i = 0; i < x.length; i++) h = ((h * 33) ^ x.charCodeAt(i)) >>> 0; return h.toString(36); };
+  E.sig = function (skillId, q) {
+    if (Array.isArray(q)) q = q[0];
+    if (q.passage) return hash('p|' + q.passage.title);
+    const a = q.type === 'choice' ? q.options.find((o) => o.k === q.answer) || {} : q.type === 'order' ? { t: q.items.join() } : { t: q.answer != null ? q.answer : q.word };
+    return hash([skillId, q.prompt, q.ph, q.big, q.sub, q.vis, a.t, a.h].join('|'));
+  };
+  /* a question the child has not had this session, and not lately either; when a skill has run out of
+     new ones, the one seen longest ago. rec.q holds the last few fingerprints for each skill. */
+  E.fresh = function (skill, r, ctx, prog, used) {
+    const rec = prog && prog.sk[skill.id], recent = (rec && rec.q) || [];
+    let best = null, bestAge = -1;
+    for (let i = 0; i < 24; i++) {
+      const q = E.gen(skill, r, ctx);
+      if (!q) continue;
+      const h = E.sig(skill.id, q);
+      if (used && used.has(h)) { if (!best) { best = q; bestAge = -1; } continue; }
+      const at = recent.lastIndexOf(h), age = at < 0 ? Infinity : recent.length - at;
+      if (age > bestAge) { best = q; bestAge = age; }
+      if (age === Infinity) break;
+    }
+    if (best && used) used.add(E.sig(skill.id, best));
+    // nothing left that hasn't been used in this session: only allow it if the caller has no choice
+    if (best && bestAge === -1) best._rep = true;
+    return best;
+  };
+  E.seen = function (prog, item) {
+    const rec = prog.sk[item.skillId]; if (!rec || !item.q) return;
+    const h = E.sig(item.skillId, item.q);
+    rec.q = (rec.q || []).filter((x) => x !== h).concat(h).slice(item.grp ? -30 : -14);
+  };
+
   function weightedPick(r, list) {
     const tot = list.reduce((a, b) => a + b.w, 0);
     let x = r.f() * tot;
@@ -958,7 +992,7 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
     const n = opts.n || (child.settings && child.settings.n) || (year <= 1 ? 12 : 16);
     const subjects = opts.subj ? [opts.subj] : E.enabledSubjects(child, now);
     const ctx = Object.assign({ year, child }, opts.ctx || {});
-    const items = [];
+    const items = [], used = new Set();
     let gk = 0;
 
     // 1. placement probes for strands not yet placed
@@ -971,7 +1005,7 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
         if (items.length >= maxPlace) continue;
         const idx = E.probeIndex(strand, year);
         const skill = strand.skills[idx];
-        const q = E.gen(skill, r, ctx);
+        const q = E.fresh(skill, r, ctx, prog, used);
         if (!q) continue;
         const qq = Array.isArray(q) ? q[q.length - 1] : q;
         if (Array.isArray(q)) items.push(...asItems(q, { skillId: skill.id, mode: 'place', subj, strand: strand.name, probeIdx: idx, gk: gk++ }));
@@ -999,7 +1033,7 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
       due.sort((a, b) => a.w - b.w || r.f() - 0.5);
       for (const d of due.slice(0, maxStrands)) {
         const sk = d.st.skills[d.j];
-        const q1 = E.gen(sk, r, ctx), q2 = E.gen(sk, r, ctx);
+        const q1 = E.fresh(sk, r, ctx, prog, used), q2 = E.fresh(sk, r, ctx, prog, used);
         if (!q1 || !q2 || Array.isArray(q1) || Array.isArray(q2)) continue;
         [q1, q2].forEach((q, k) => items.push({ skillId: sk.id, q, mode: 'check', subj: d.subj, strand: d.st.name, ckIdx: d.j, ckFrom: d.f.idx, ckPair: k }));
         prog.ck[d.key] = now;
@@ -1012,7 +1046,7 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
     due.sort((a, b) => a.d - b.d);
     const nRev = Math.min(due.length, Math.round(left * (opts.reviewShare || 0.22)));
     const reviews = [];
-    for (const d of due.slice(0, nRev)) { const q = E.gen(d.s, r, ctx); if (q) reviews.push(...asItems(q, { skillId: d.s.id, mode: 'review', subj: d.s.subj, gk: gk++ })); }
+    for (const d of due.slice(0, nRev)) { const q = E.fresh(d.s, r, ctx, prog, used); if (q && !q._rep) reviews.push(...asItems(q, { skillId: d.s.id, mode: 'review', subj: d.s.subj, gk: gk++ })); }
     left -= reviews.length;
 
     // 3. learning at the frontier
@@ -1047,9 +1081,12 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
         const rec = prog.sk[skill.id];
         // occasional stretch item from the next skill
         if (rec && rec.n >= 3 && r.chance(0.12) && c.strand.skills[c.idx + 1]) skill = c.strand.skills[c.idx + 1];
-        const q = E.gen(skill, r, ctx);
-        if (q) learn.push(...asItems(q, { skillId: skill.id, mode: skill === c.skill ? 'learn' : 'stretch', subj: skill.subj, gk: gk++ }));
+        const q = E.fresh(skill, r, ctx, prog, used);
         i++;
+        // one passage per skill per session is plenty; and drop a skill once its questions run out
+        if (q && q._rep) { const at = focus.indexOf(c); focus.splice(at, 1); if (!focus.length && pool.length) { const n2 = weightedPick(r, pool); focus.push(n2); pool.splice(pool.indexOf(n2), 1); } continue; }
+        if (q) learn.push(...asItems(q, { skillId: skill.id, mode: skill === c.skill ? 'learn' : 'stretch', subj: skill.subj, gk: gk++ }));
+        if (Array.isArray(q) && focus.length > 1) focus.splice(focus.indexOf(c), 1);
       }
       // keep focus-skill items together in small runs, but runs of different skills interleaved
     }
@@ -1069,6 +1106,11 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
 
   /* answer an item; score 1 first try, 0.5 after hint, 0 wrong */
   E.answer = function (prog, item, score, sid, now, ms, allow) {
+    const ev = answer1(prog, item, score, sid, now, ms, allow);
+    E.seen(prog, item);
+    return ev;
+  };
+  function answer1(prog, item, score, sid, now, ms, allow) {
     now = now || Date.now();
     if (item.mode === 'check') {
       const key = item.subj + '|' + item.strand;
@@ -1095,6 +1137,12 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
       return {};
     }
     return E.record(prog, item.skillId, score, sid, now, item.mode, ms, allow);
+  }
+
+  /* keep the session's entry up to date after every answer, so closing the app early loses nothing */
+  E.saveSession = function (prog, entry) {
+    for (let i = prog.sessions.length - 1; i >= 0 && i >= prog.sessions.length - 20; i--) if (prog.sessions[i].id === entry.id) { prog.sessions[i] = entry; return; }
+    prog.sessions.push(entry);
   };
 
   /* adjust the rest of a session after each answer:
@@ -1110,20 +1158,21 @@ window.TUTOR_FIREBASE = JSON.parse(atob("eyJhcGlLZXkiOiJBSXphU3lEcGM3bmhsMklsZ05
     const idx = strand.skills.findIndex((x) => x.id === sk.id);
     const rest = ses.items.slice(ses.i + 1);
     const nextSame = rest.findIndex((x) => x.skillId === it.skillId && !x.grp);
+    const used = new Set(ses.items.map((x) => E.sig(x.skillId, x.q)));
     const l2r = log.slice(-2), rec = prog.sk[it.skillId] || { h: [] };
     const ready = E.isM(rec) || (l2r.length === 2 && l2r.every((x) => x.score >= 1) && rec.h.slice(-4).length >= 4 && rec.h.slice(-4).every((x) => x >= 1));
     if (it.mode !== 'review' && ready && nextSame >= 0 && !ses.bumped[it.skillId]) {
       const nx = strand.skills[idx + 1];
       if (nx && nx.y <= (ctx.year || 0) + 2) {
-        const q = E.gen(nx, r, ctx);
-        if (q && !Array.isArray(q)) { ses.items[ses.i + 1 + nextSame] = { skillId: nx.id, q, mode: 'stretch', subj: nx.subj }; ses.bumped[it.skillId] = 1; return 'up'; }
+        const q = E.fresh(nx, r, ctx, prog, used);
+        if (q && !q._rep && !Array.isArray(q)) { ses.items[ses.i + 1 + nextSame] = { skillId: nx.id, q, mode: 'stretch', subj: nx.subj }; ses.bumped[it.skillId] = 1; return 'up'; }
       }
     }
     const l2 = log.slice(-2);
     if (l2.length === 2 && l2.every((x) => x.score === 0) && idx > 0 && !ses.scaf[it.skillId]) {
       const pv = strand.skills[idx - 1];
-      const q = E.gen(pv, r, ctx);
-      if (q && !Array.isArray(q)) { ses.items.splice(ses.i + 1, 0, { skillId: pv.id, q, mode: 'scaffold', subj: pv.subj }); ses.scaf[it.skillId] = 1; return 'down'; }
+      const q = E.fresh(pv, r, ctx, prog, used);
+      if (q && !q._rep && !Array.isArray(q)) { ses.items.splice(ses.i + 1, 0, { skillId: pv.id, q, mode: 'scaffold', subj: pv.subj }); ses.scaf[it.skillId] = 1; return 'down'; }
     }
     return null;
   };
@@ -4079,7 +4128,16 @@ draft|I wrote a first draft of my story.
     St.saveFamily(); St.saveProg(c.id);
     return c;
   };
-  St.removeChild = function (id) { const f = St.data.family; f.children = f.children.filter((c) => c.id !== id); f.removed = (f.removed || []).concat(id); St.saveFamily(); };
+  // removes the child and deletes their progress here and in the family's cloud data
+  St.removeChild = function (id) {
+    const f = St.data.family; f.children = f.children.filter((c) => c.id !== id); f.removed = (f.removed || []).concat(id);
+    dropKid(id); St.saveFamily();
+  };
+  const isRemoved = (id) => (St.data.family.removed || []).includes(id);
+  function dropKid(id) {
+    delete St.data.prog[id]; St.dirty.kids.delete(id);
+    if (fb && St.sync.user) { try { const p = fb.F.deleteDoc(fb.F.doc(fb.db, 'families', St.sync.user.uid, 'kids', id)); if (p && p.catch) p.catch((e) => console.warn('delete failed', e)); } catch (e) { console.warn('delete failed', e); } }
+  }
 
   /* ---------- backup ---------- */
   St.exportJSON = () => JSON.stringify({ app: 'learning-tutor', v: 1, at: new Date().toISOString(), family: St.data.family, prog: St.data.prog });
@@ -4087,6 +4145,9 @@ draft|I wrote a first draft of my story.
     const d = JSON.parse(txt);
     if (!d || !d.family || !d.prog) throw new Error('That file is not a tutor backup.');
     const fam = St.data.family;
+    // a child removed since the backup was made comes back as a new child, so the removal can't delete them again
+    for (const c of d.family.children) if (isRemoved(c.id)) { const nid = TT.uid(); if (d.prog[c.id]) { d.prog[nid] = d.prog[c.id]; } delete d.prog[c.id]; c.id = nid; c.u = Date.now(); }
+    for (const id in d.prog) if (isRemoved(id)) delete d.prog[id];
     for (const c of d.family.children) if (!fam.children.find((x) => x.id === c.id)) fam.children.push(c);
     if (!fam.pin && d.family.pin) fam.pin = d.family.pin;
     for (const id in d.prog) St.data.prog[id] = E.mergeProgress(St.data.prog[id], d.prog[id]);
@@ -4124,13 +4185,21 @@ draft|I wrote a first draft of my story.
     if (!fb || !St.sync.user) return;
     clearTimeout(pushT);
     const { db, F } = fb, uid = St.sync.user.uid;
+    const famDirty = St.dirty.family, kids = [...St.dirty.kids].filter((id) => !isRemoved(id));
+    St.dirty.family = false; St.dirty.kids.clear();
     try {
       setStatus('syncing');
-      if (St.dirty.family) { St.dirty.family = false; await F.setDoc(F.doc(db, 'families', uid), { json: JSON.stringify(St.data.family), u: St.data.family.u || Date.now() }); }
-      const kids = [...St.dirty.kids]; St.dirty.kids.clear();
-      for (const id of kids) { const p = St.data.prog[id]; if (p) await F.setDoc(F.doc(db, 'families', uid, 'kids', id), { json: JSON.stringify(p), u: Date.now() }); }
+      if (famDirty) await F.setDoc(F.doc(db, 'families', uid), { json: JSON.stringify(St.data.family), u: St.data.family.u || Date.now() });
+      while (kids.length) { const id = kids[0], p = St.data.prog[id]; if (p) await F.setDoc(F.doc(db, 'families', uid, 'kids', id), { json: JSON.stringify(p), u: Date.now() }); kids.shift(); }
       setStatus(G.navigator && G.navigator.onLine === false ? 'offline' : 'synced');
-    } catch (e) { console.warn('push failed', e); setStatus('error', e.message); }
+    } catch (e) {
+      // keep whatever didn't save marked as unsaved, and try again shortly
+      console.warn('push failed', e);
+      if (famDirty) St.dirty.family = true;
+      kids.forEach((id) => St.dirty.kids.add(id));
+      setStatus('error', e.message);
+      clearTimeout(pushT); pushT = setTimeout(St.pushNow, 60000);
+    }
   };
 
   St.startSync = async function () {
@@ -4174,9 +4243,11 @@ draft|I wrote a first draft of my story.
     const changedRemote = canon(merged) !== canon(Object.assign(blankFamily(), remote));
     St.data.family = merged;
     for (const c of merged.children) if (!St.data.prog[c.id]) St.data.prog[c.id] = E.newProgress();
+    for (const id of removed) if (St.data.prog[id]) { delete St.data.prog[id]; St.dirty.kids.delete(id); }
     if (changedRemote) { St.data.family.u = Date.now(); St.dirty.family = true; }
   }
   function mergeKid(id, remote) {
+    if (isRemoved(id)) { dropKid(id); return; }
     const local = St.data.prog[id];
     const merged = E.mergeProgress(local, remote);
     St.data.prog[id] = merged;
@@ -4193,7 +4264,7 @@ draft|I wrote a first draft of my story.
       const ks = await F.getDocs(F.collection(db, 'families', uid, 'kids'));
       const seen = new Set();
       ks.forEach((d) => { seen.add(d.id); mergeKid(d.id, JSON.parse(d.data().json)); });
-      for (const id in St.data.prog) if (!seen.has(id)) St.dirty.kids.add(id);
+      for (const id of Object.keys(St.data.prog)) { if (isRemoved(id)) delete St.data.prog[id]; else if (!seen.has(id)) St.dirty.kids.add(id); }
       St.persist();
       await St.pushNow();
       St.emit('remote');
@@ -4209,7 +4280,7 @@ draft|I wrote a first draft of my story.
     unsub.push(F.onSnapshot(F.collection(db, 'families', uid, 'kids'), (qs) => {
       if (qs.metadata.hasPendingWrites) return;
       let changed = false;
-      qs.docChanges().forEach((ch) => { if (ch.type === 'removed') return; const before = canon(St.data.prog[ch.doc.id] || null); mergeKid(ch.doc.id, JSON.parse(ch.doc.data().json)); if (canon(St.data.prog[ch.doc.id]) !== before) changed = true; });
+      qs.docChanges().forEach((ch) => { if (ch.type === 'removed') return; const before = canon(St.data.prog[ch.doc.id] || null); mergeKid(ch.doc.id, JSON.parse(ch.doc.data().json)); if (canon(St.data.prog[ch.doc.id] || null) !== before) changed = true; });
       if (changed) { St.persist(); St.emit('remote'); St.schedulePush(); }
     }, () => {}));
   };
@@ -4230,6 +4301,7 @@ draft|I wrote a first draft of my story.
   St.signOut = async () => { await St.pushNow(); await fb.AU.signOut(fb.auth); };
   St.hasCloud = () => !!fb;
   St._mergeFamily = mergeFamily; St._canon = canon;
+  St._useFb = (x, user) => { fb = x; St.sync.user = user; }; // for tests: a stand-in Firebase
 
   // Natural read-aloud voice: a Cloud Function (source/server) returns MP3 audio as base64
   let speakFn = null;
@@ -4546,7 +4618,7 @@ draft|I wrote a first draft of my story.
     St.saveProg(c.id);
     if (!s.items.length) { toast('Nothing to practise here yet!'); return; }
     const y = TT.childYear(c);
-    UI.ses = { id: TT.uid(), kind: 'practice', subj: subj || 'mixed', items: s.items, i: 0, start: now(), stars: 0, correct: 0, answered: 0, levelUps: [], jumps: [], log: [], tries: 0, st: {}, r, ctx: Object.assign({ year: y, child: c }, ctx), allow: (c.settings.autoRead ? 3 : 0) + (y <= 1 ? 2 : 0), placing: s.items.some((x) => x.mode === 'place'), checking: s.items.some((x) => x.mode === 'check') };
+    UI.ses = { id: TT.uid(), kind: 'practice', starsBefore: E.stars(pr), subj: subj || 'mixed', items: s.items, i: 0, start: now(), stars: 0, correct: 0, answered: 0, levelUps: [], jumps: [], log: [], tries: 0, st: {}, r, ctx: Object.assign({ year: y, child: c }, ctx), allow: (c.settings.autoRead ? 3 : 0) + (y <= 1 ? 2 : 0), placing: s.items.some((x) => x.mode === 'place'), checking: s.items.some((x) => x.mode === 'check') };
     go('play');
   }
   const qTag = (it) => {
@@ -4675,7 +4747,14 @@ draft|I wrote a first draft of my story.
     else if (ev.mastered) { s.levelUps.push(ev.mastered); setTimeout(() => { toast('⭐ Level up! ' + TT.skillById[ev.mastered].title.replace(/ \(set.*$/, '')); confetti(); }, 300); }
     const ad = E.adapt(s, pr, s.r, s.ctx);
     if (ad === 'up') setTimeout(() => toast("You're flying! Let's try something harder."), ev.mastered ? 2900 : 400);
+    // a right first answer adds its star just after this, so count it here
+    logSession(s, pr, score === 1 && s.tries === 0 ? 1 : 0);
     St.saveProg(c.id);
+  }
+  const bonusOf = (s) => s.levelUps.length * 3 + s.jumps.length * 5;
+  function logSession(s, pr, plus) {
+    const t = now();
+    E.saveSession(pr, { id: s.id, d: E.dayKey(s.start), t: s.start, u: t, ms: t - s.start, n: s.answered, c: s.correct + (plus || 0), st: s.stars + (plus || 0) + bonusOf(s), subj: s.subj, lv: s.levelUps, jp: s.jumps });
   }
   A.next = () => {
     const s = UI.ses; clearTimeout(s.adv);
@@ -4686,9 +4765,8 @@ draft|I wrote a first draft of my story.
   A.quit = () => { const s = UI.ses; clearTimeout(s && s.adv); if (s && s.kind === 'weekly') { if (s.mock) return confirmBox('Stop the practice test? Your score will not be saved.', () => go('wk'), () => {}); return s.answered ? wkFinish() : go('wk'); } if (s && s.kind === 'test') return confirmBox('Stop this test? It will not be saved.', () => { clearInterval(s.timer); go('tests'); }, () => {}); if (s && s.answered) finishSession(); else go('home'); };
   function finishSession() {
     const s = UI.ses, c = kid(), pr = prog(), t = now();
-    const bonus = s.levelUps.length * 3 + s.jumps.length * 5;
-    const before = E.stars(pr);
-    pr.sessions.push({ id: s.id, d: E.dayKey(s.start), t: s.start, u: t, ms: t - s.start, n: s.answered, c: s.correct, st: s.stars + bonus, subj: s.subj, lv: s.levelUps, jp: s.jumps });
+    const bonus = bonusOf(s), before = s.starsBefore;
+    logSession(s, pr);
     E.snapshot(pr, c, t);
     St.saveProg(c.id); St.flush();
     const after = E.stars(pr);
@@ -4732,7 +4810,7 @@ draft|I wrote a first draft of my story.
     const c = kid(), pr = prog(), r = TT.R(), y = TT.childYear(c);
     const items = mock ? W.buildTest(c, r) : W.buildPractice(c, pr, r);
     if (!items.length) return toast('No words to practise yet!');
-    UI.ses = { id: TT.uid(), kind: 'weekly', mock, items, i: 0, start: now(), stars: 0, correct: 0, answered: 0, tries: 0, st: {}, r, ans: [], ctx: { year: y, typing: !!c.settings.typing, noAudio: !tts.ok, mock } };
+    UI.ses = { id: TT.uid(), kind: 'weekly', starsBefore: E.stars(pr), mock, items, i: 0, start: now(), stars: 0, correct: 0, answered: 0, tries: 0, st: {}, r, ans: [], ctx: { year: y, typing: !!c.settings.typing, noAudio: !tts.ok, mock } };
     if (mock) items.forEach((it) => { it.q = W.question(r, it, 'test', UI.ses.ctx); tts.prefetchParts(it.q.sayParts); });
     go('wplay');
   }
@@ -4771,6 +4849,7 @@ draft|I wrote a first draft of my story.
       const score = s.tries === 0 && !st.peeks ? 1 : 0.5;
       W.log(pr, it, score, q.mode); s.answered++;
       if (score === 1) { s.stars++; s.correct++; starPop(); }
+      logWeekly(s, pr);
       st.lock = true; if (q.type === 'choice') { st.sel = resp; st.reveal = true; }
       st.fb = { k: 'good', h: `<b class="fbh">${PRAISE[Math.floor(Math.random() * PRAISE.length)]}</b>${score === 1 ? '' : 'You got there.'}` };
       St.saveProg(c.id); render();
@@ -4789,7 +4868,7 @@ draft|I wrote a first draft of my story.
       if (tts.ok && q.mode !== 'choose') tts.speakParts(['Nearly! Try again.'].concat(q.sayParts || [it.w]), 600);
       return;
     }
-    W.log(pr, it, 0, q.mode); s.answered++; St.saveProg(c.id);
+    W.log(pr, it, 0, q.mode); s.answered++; logWeekly(s, pr); St.saveProg(c.id);
     st.lock = true; st.reveal = true; st.next = true;
     if (q.type === 'choice') st.wrong = (st.wrong || []).concat(resp);
     const d = W.diff(given, q.answer), marked = d.some((x) => !x.ok) && given;
@@ -4803,16 +4882,20 @@ draft|I wrote a first draft of my story.
     if (s.i + 1 >= s.items.length) return wkFinish();
     s.i++; s.tries = 0; s.st = {}; render(); window.scrollTo(0, 0);
   }
+  function logWeekly(s, pr) {
+    const t = now();
+    E.saveSession(pr, { id: s.id + (s.mock ? 't' : ''), d: E.dayKey(s.start), t: s.start, u: t, ms: t - s.start, n: s.answered, c: s.correct, st: s.mock ? 0 : s.stars, subj: 'spelling', lv: [], jp: [], wk: 1 });
+  }
   function wkFinish() {
     const s = UI.ses, c = kid(), pr = prog(), t = now();
     if (s.done) return go('wdone');
     s.done = true;
-    const before = E.stars(pr);
+    const before = s.starsBefore;
     if (s.mock) {
       const score = s.ans.filter((a) => a && a.ok).length, max = s.items.length;
       pr.tests.push({ id: s.id, test: W.TEST_ID, l: c.wk ? c.wk.id : '', t: s.start, u: t, secs: Math.round((t - s.start) / 1000), score, max, by: {}, st: score, words: s.ans.map((a) => (a ? [a.w, a.ok ? 1 : 0, a.ok ? '' : String(a.given).slice(0, 30)] : null)).filter(Boolean) });
     }
-    pr.sessions.push({ id: s.id + (s.mock ? 't' : ''), d: E.dayKey(s.start), t: s.start, u: t, ms: t - s.start, n: s.answered, c: s.correct, st: s.mock ? 0 : s.stars, subj: 'spelling', lv: [], jp: [], wk: 1 });
+    logWeekly(s, pr);
     St.saveProg(c.id); St.flush();
     const after = E.stars(pr);
     s.newSticker = Math.floor(after / E.STICKER_EVERY) > Math.floor(before / E.STICKER_EVERY) ? E.STICKERS[(Math.floor(after / E.STICKER_EVERY) - 1) % E.STICKERS.length] : null;
@@ -5085,7 +5168,7 @@ draft|I wrote a first draft of my story.
     St.saveChild(c);
   };
   A.creset = (el) => confirmBox('Reset all progress for this child? This cannot be undone.', () => { St.data.prog[el.dataset.c] = E.newProgress(); St.saveProg(el.dataset.c); toast('Progress reset.'); go('parent', { tab: el.dataset.c }); });
-  A.cremove = (el) => confirmBox('Remove this child from the app?', () => { St.removeChild(el.dataset.c); go('parent', { tab: (fam().children[0] || {}).id || 'family' }); });
+  A.cremove = (el) => confirmBox('Remove this child and delete all their progress, on every device? This cannot be undone.', () => { St.removeChild(el.dataset.c); go('parent', { tab: (fam().children[0] || {}).id || 'family' }); });
 
   function familyPanel() {
     const cfg = St.config(), u = St.sync.user;

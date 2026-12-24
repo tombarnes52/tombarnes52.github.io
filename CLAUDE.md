@@ -7,21 +7,24 @@ This repository is the live site for a family's home tutoring app, served by Git
 - `source/src/`: the app's source. It's plain JS, concatenated in this order: core, engine, maths, phonics, spelling, sentences, grammar, reading, reasoning, tests, weekly, store, ui. `index.html` and `styles.css` are templates.
 - `source/build.js`: inlines everything into one `index.html`.
 - `source/firebase.json`: the public Firebase web config (project `learning-tutor-ea454`, Firestore in europe-west2).
-- `source/server/`: the Firebase Cloud Function `speak` (europe-west2), which turns text into MP3 with a Google Chirp 3 HD en-GB voice. Only signed-in users can call it, with daily character caps stored in Firestore `ttsUsage/{day}`. Deploy it from Google Cloud Shell: clone this repo, `cd source/server/functions && npm install && cd .. && firebase deploy --only functions --project learning-tutor-ea454`. The project is on the Blaze plan (needed for Functions and Text-to-Speech) with a budget alert.
+- `source/server/`: the Firebase Cloud Function `speak` (europe-west2), which turns text into MP3 with a Google Chirp 3 HD en-GB voice. Only signed-in users can call it, with daily character caps stored in Firestore `ttsUsage/{day}` (keep the total under 32,000 a day: Google's free allowance is 1 million a month). Deploy it from Google Cloud Shell: clone this repo, `cd source/server/functions && npm install && cd .. && firebase deploy --only functions --project learning-tutor-ea454`. The project is on the Blaze plan (needed for Functions and Text-to-Speech) with a budget alert.
 - `source/firestore.rules`: the rules that are live in the console (each family reads and writes only `families/{uid}` and its `kids` subcollection).
 - `source/test/`: tests.
   - `load.js` loads the source in a VM.
   - `gen.js` exercises every question generator (env `N`, `ONLY`).
   - `sim.js` simulates three children through the levelling.
-  - `sync.js` tests the merge logic.
+  - `sync.js` tests the merge logic; `cloud.js` runs the real store code against a stand-in Firestore (save, retry, delete, restore).
   - `weekly.js` tests the weekly school spelling lists.
-  - `ui.js` and `ui-weekly.js` are Playwright walk-throughs. They need a local build served at http://localhost:8123, for example `OUT=/tmp/b node build.js && (cd /tmp/b && python3 -m http.server 8123)`.
+  - `ui.js`, `ui-weekly.js` and `ui-close.js` are Playwright walk-throughs. They need a local build served at http://localhost:8123, for example `OUT=/tmp/b node build.js && (cd /tmp/b && python3 -m http.server 8123)`.
 
 ## Adding content
 Skills are registered with `TT.skill({id, subj, strand, y, title, gen})` in the subject files.
 - Keep ids stable: progress is stored against them.
 - Add new skills at the right year `y` within an existing strand, so levelling picks them up automatically.
 - Reading passages live in `TT.PASSAGES` (reading.js) and must be original writing.
+
+## No repeats
+`E.fresh` picks a question the child hasn't had this session or lately (`rec.q` holds recent fingerprints per skill, `E.sig` makes them). Use it, not `E.gen`, anywhere a child is shown practice questions.
 
 ## Weekly spellings (weekly.js)
 - A grown-up types the school's list in the child's grown-ups tab. It is stored on the child as `c.wk = { id, set, day, words: [{ w, s? }] }`; previous lists go to `c.wkOld`.
@@ -34,7 +37,7 @@ Skills are registered with `TT.skill({id, subj, strand, y, title, gen})` in the 
 ```
 cd source
 FIREBASE_JSON="$(cat firebase.json)" OUT=.. node build.js
-node test/gen.js && node test/sim.js && node test/sync.js && node test/weekly.js
+node test/gen.js && node test/sim.js && node test/sync.js && node test/cloud.js && node test/weekly.js
 cd .. && git add -A && git commit -m "..." && git push origin main
 ```
 Pages republishes within a minute or two. Families' progress lives in Firestore and in each device's localStorage (`tutor.v1`), not in this repo, so deploys never touch it.

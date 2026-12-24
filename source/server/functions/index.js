@@ -15,8 +15,8 @@ const client = new textToSpeech.TextToSpeechClient();
 const VOICES = ['Aoede', 'Kore', 'Leda', 'Puck', 'Charon'];
 const DEFAULT_VOICE = 'Aoede';
 const MAX_CHARS = 500; // per request; the app's prompts are far shorter
-const FAMILY_DAILY = 40000; // per family account per day (typical use is well under 10,000)
-const TOTAL_DAILY = 60000; // all accounts together per day (about 1.8 million a month at most)
+const FAMILY_DAILY = 28000; // per family account per day
+const TOTAL_DAILY = 30000; // all accounts together per day: at most 930,000 a month, under Google's free 1 million
 
 exports.speak = onCall({ region: 'europe-west2', memory: '256MiB', timeoutSeconds: 20, maxInstances: 3 }, async (req) => {
   if (!req.auth || !req.auth.uid) throw new HttpsError('unauthenticated', 'Sign in to use read-aloud.');

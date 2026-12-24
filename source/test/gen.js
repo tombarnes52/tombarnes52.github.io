@@ -1,6 +1,6 @@
 // Generates many questions for every skill and checks them
 const load = require('./load');
-const files = (process.env.FILES || 'core.js,engine.js,maths.js').split(',');
+const files = (process.env.FILES || 'core.js,engine.js,maths.js,phonics.js,spelling.js,sentences.js,grammar.js,reading.js,reasoning.js').split(',');
 const TT = load(files);
 const N = Number(process.env.N || 300);
 const only = process.env.ONLY;
@@ -49,3 +49,4 @@ for (const id in problems) { console.log('\n' + id + ' (' + problems[id].length 
 const by = {};
 for (const s of TT.skills) { const k = s.subj + ' Y' + s.y; by[k] = (by[k] || 0) + 1; }
 console.log(JSON.stringify(by));
+process.exit(bad ? 1 : 0);

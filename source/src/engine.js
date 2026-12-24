@@ -189,6 +189,40 @@
     return null;
   };
 
+  /* a short fingerprint of a question, so the same one isn't shown twice.
+     Passages (question groups) are identified by their title. */
+  const hash = (x) => { let h = 5381; x = String(x); for (let i = 0; i < x.length; i++) h = ((h * 33) ^ x.charCodeAt(i)) >>> 0; return h.toString(36); };
+  E.sig = function (skillId, q) {
+    if (Array.isArray(q)) q = q[0];
+    if (q.passage) return hash('p|' + q.passage.title);
+    const a = q.type === 'choice' ? q.options.find((o) => o.k === q.answer) || {} : q.type === 'order' ? { t: q.items.join() } : { t: q.answer != null ? q.answer : q.word };
+    return hash([skillId, q.prompt, q.ph, q.big, q.sub, q.vis, a.t, a.h].join('|'));
+  };
+  /* a question the child has not had this session, and not lately either; when a skill has run out of
+     new ones, the one seen longest ago. rec.q holds the last few fingerprints for each skill. */
+  E.fresh = function (skill, r, ctx, prog, used) {
+    const rec = prog && prog.sk[skill.id], recent = (rec && rec.q) || [];
+    let best = null, bestAge = -1;
+    for (let i = 0; i < 24; i++) {
+      const q = E.gen(skill, r, ctx);
+      if (!q) continue;
+      const h = E.sig(skill.id, q);
+      if (used && used.has(h)) { if (!best) { best = q; bestAge = -1; } continue; }
+      const at = recent.lastIndexOf(h), age = at < 0 ? Infinity : recent.length - at;
+      if (age > bestAge) { best = q; bestAge = age; }
+      if (age === Infinity) break;
+    }
+    if (best && used) used.add(E.sig(skill.id, best));
+    // nothing left that hasn't been used in this session: only allow it if the caller has no choice
+    if (best && bestAge === -1) best._rep = true;
+    return best;
+  };
+  E.seen = function (prog, item) {
+    const rec = prog.sk[item.skillId]; if (!rec || !item.q) return;
+    const h = E.sig(item.skillId, item.q);
+    rec.q = (rec.q || []).filter((x) => x !== h).concat(h).slice(item.grp ? -30 : -14);
+  };
+
   function weightedPick(r, list) {
     const tot = list.reduce((a, b) => a + b.w, 0);
     let x = r.f() * tot;
@@ -207,7 +241,7 @@
     const n = opts.n || (child.settings && child.settings.n) || (year <= 1 ? 12 : 16);
     const subjects = opts.subj ? [opts.subj] : E.enabledSubjects(child, now);
     const ctx = Object.assign({ year, child }, opts.ctx || {});
-    const items = [];
+    const items = [], used = new Set();
     let gk = 0;
 
     // 1. placement probes for strands not yet placed
@@ -220,7 +254,7 @@
         if (items.length >= maxPlace) continue;
         const idx = E.probeIndex(strand, year);
         const skill = strand.skills[idx];
-        const q = E.gen(skill, r, ctx);
+        const q = E.fresh(skill, r, ctx, prog, used);
         if (!q) continue;
         const qq = Array.isArray(q) ? q[q.length - 1] : q;
         if (Array.isArray(q)) items.push(...asItems(q, { skillId: skill.id, mode: 'place', subj, strand: strand.name, probeIdx: idx, gk: gk++ }));
@@ -248,7 +282,7 @@
       due.sort((a, b) => a.w - b.w || r.f() - 0.5);
       for (const d of due.slice(0, maxStrands)) {
         const sk = d.st.skills[d.j];
-        const q1 = E.gen(sk, r, ctx), q2 = E.gen(sk, r, ctx);
+        const q1 = E.fresh(sk, r, ctx, prog, used), q2 = E.fresh(sk, r, ctx, prog, used);
         if (!q1 || !q2 || Array.isArray(q1) || Array.isArray(q2)) continue;
         [q1, q2].forEach((q, k) => items.push({ skillId: sk.id, q, mode: 'check', subj: d.subj, strand: d.st.name, ckIdx: d.j, ckFrom: d.f.idx, ckPair: k }));
         prog.ck[d.key] = now;
@@ -261,7 +295,7 @@
     due.sort((a, b) => a.d - b.d);
     const nRev = Math.min(due.length, Math.round(left * (opts.reviewShare || 0.22)));
     const reviews = [];
-    for (const d of due.slice(0, nRev)) { const q = E.gen(d.s, r, ctx); if (q) reviews.push(...asItems(q, { skillId: d.s.id, mode: 'review', subj: d.s.subj, gk: gk++ })); }
+    for (const d of due.slice(0, nRev)) { const q = E.fresh(d.s, r, ctx, prog, used); if (q && !q._rep) reviews.push(...asItems(q, { skillId: d.s.id, mode: 'review', subj: d.s.subj, gk: gk++ })); }
     left -= reviews.length;
 
     // 3. learning at the frontier
@@ -296,9 +330,12 @@
         const rec = prog.sk[skill.id];
         // occasional stretch item from the next skill
         if (rec && rec.n >= 3 && r.chance(0.12) && c.strand.skills[c.idx + 1]) skill = c.strand.skills[c.idx + 1];
-        const q = E.gen(skill, r, ctx);
-        if (q) learn.push(...asItems(q, { skillId: skill.id, mode: skill === c.skill ? 'learn' : 'stretch', subj: skill.subj, gk: gk++ }));
+        const q = E.fresh(skill, r, ctx, prog, used);
         i++;
+        // one passage per skill per session is plenty; and drop a skill once its questions run out
+        if (q && q._rep) { const at = focus.indexOf(c); focus.splice(at, 1); if (!focus.length && pool.length) { const n2 = weightedPick(r, pool); focus.push(n2); pool.splice(pool.indexOf(n2), 1); } continue; }
+        if (q) learn.push(...asItems(q, { skillId: skill.id, mode: skill === c.skill ? 'learn' : 'stretch', subj: skill.subj, gk: gk++ }));
+        if (Array.isArray(q) && focus.length > 1) focus.splice(focus.indexOf(c), 1);
       }
       // keep focus-skill items together in small runs, but runs of different skills interleaved
     }
@@ -318,6 +355,11 @@
 
   /* answer an item; score 1 first try, 0.5 after hint, 0 wrong */
   E.answer = function (prog, item, score, sid, now, ms, allow) {
+    const ev = answer1(prog, item, score, sid, now, ms, allow);
+    E.seen(prog, item);
+    return ev;
+  };
+  function answer1(prog, item, score, sid, now, ms, allow) {
     now = now || Date.now();
     if (item.mode === 'check') {
       const key = item.subj + '|' + item.strand;
@@ -344,6 +386,12 @@
       return {};
     }
     return E.record(prog, item.skillId, score, sid, now, item.mode, ms, allow);
+  }
+
+  /* keep the session's entry up to date after every answer, so closing the app early loses nothing */
+  E.saveSession = function (prog, entry) {
+    for (let i = prog.sessions.length - 1; i >= 0 && i >= prog.sessions.length - 20; i--) if (prog.sessions[i].id === entry.id) { prog.sessions[i] = entry; return; }
+    prog.sessions.push(entry);
   };
 
   /* adjust the rest of a session after each answer:
@@ -359,20 +407,21 @@
     const idx = strand.skills.findIndex((x) => x.id === sk.id);
     const rest = ses.items.slice(ses.i + 1);
     const nextSame = rest.findIndex((x) => x.skillId === it.skillId && !x.grp);
+    const used = new Set(ses.items.map((x) => E.sig(x.skillId, x.q)));
     const l2r = log.slice(-2), rec = prog.sk[it.skillId] || { h: [] };
     const ready = E.isM(rec) || (l2r.length === 2 && l2r.every((x) => x.score >= 1) && rec.h.slice(-4).length >= 4 && rec.h.slice(-4).every((x) => x >= 1));
     if (it.mode !== 'review' && ready && nextSame >= 0 && !ses.bumped[it.skillId]) {
       const nx = strand.skills[idx + 1];
       if (nx && nx.y <= (ctx.year || 0) + 2) {
-        const q = E.gen(nx, r, ctx);
-        if (q && !Array.isArray(q)) { ses.items[ses.i + 1 + nextSame] = { skillId: nx.id, q, mode: 'stretch', subj: nx.subj }; ses.bumped[it.skillId] = 1; return 'up'; }
+        const q = E.fresh(nx, r, ctx, prog, used);
+        if (q && !q._rep && !Array.isArray(q)) { ses.items[ses.i + 1 + nextSame] = { skillId: nx.id, q, mode: 'stretch', subj: nx.subj }; ses.bumped[it.skillId] = 1; return 'up'; }
       }
     }
     const l2 = log.slice(-2);
     if (l2.length === 2 && l2.every((x) => x.score === 0) && idx > 0 && !ses.scaf[it.skillId]) {
       const pv = strand.skills[idx - 1];
-      const q = E.gen(pv, r, ctx);
-      if (q && !Array.isArray(q)) { ses.items.splice(ses.i + 1, 0, { skillId: pv.id, q, mode: 'scaffold', subj: pv.subj }); ses.scaf[it.skillId] = 1; return 'down'; }
+      const q = E.fresh(pv, r, ctx, prog, used);
+      if (q && !q._rep && !Array.isArray(q)) { ses.items.splice(ses.i + 1, 0, { skillId: pv.id, q, mode: 'scaffold', subj: pv.subj }); ses.scaf[it.skillId] = 1; return 'down'; }
     }
     return null;
   };

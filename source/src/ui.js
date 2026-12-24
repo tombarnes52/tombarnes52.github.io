@@ -294,7 +294,7 @@
     St.saveProg(c.id);
     if (!s.items.length) { toast('Nothing to practise here yet!'); return; }
     const y = TT.childYear(c);
-    UI.ses = { id: TT.uid(), kind: 'practice', subj: subj || 'mixed', items: s.items, i: 0, start: now(), stars: 0, correct: 0, answered: 0, levelUps: [], jumps: [], log: [], tries: 0, st: {}, r, ctx: Object.assign({ year: y, child: c }, ctx), allow: (c.settings.autoRead ? 3 : 0) + (y <= 1 ? 2 : 0), placing: s.items.some((x) => x.mode === 'place'), checking: s.items.some((x) => x.mode === 'check') };
+    UI.ses = { id: TT.uid(), kind: 'practice', starsBefore: E.stars(pr), subj: subj || 'mixed', items: s.items, i: 0, start: now(), stars: 0, correct: 0, answered: 0, levelUps: [], jumps: [], log: [], tries: 0, st: {}, r, ctx: Object.assign({ year: y, child: c }, ctx), allow: (c.settings.autoRead ? 3 : 0) + (y <= 1 ? 2 : 0), placing: s.items.some((x) => x.mode === 'place'), checking: s.items.some((x) => x.mode === 'check') };
     go('play');
   }
   const qTag = (it) => {
@@ -423,7 +423,14 @@
     else if (ev.mastered) { s.levelUps.push(ev.mastered); setTimeout(() => { toast('⭐ Level up! ' + TT.skillById[ev.mastered].title.replace(/ \(set.*$/, '')); confetti(); }, 300); }
     const ad = E.adapt(s, pr, s.r, s.ctx);
     if (ad === 'up') setTimeout(() => toast("You're flying! Let's try something harder."), ev.mastered ? 2900 : 400);
+    // a right first answer adds its star just after this, so count it here
+    logSession(s, pr, score === 1 && s.tries === 0 ? 1 : 0);
     St.saveProg(c.id);
+  }
+  const bonusOf = (s) => s.levelUps.length * 3 + s.jumps.length * 5;
+  function logSession(s, pr, plus) {
+    const t = now();
+    E.saveSession(pr, { id: s.id, d: E.dayKey(s.start), t: s.start, u: t, ms: t - s.start, n: s.answered, c: s.correct + (plus || 0), st: s.stars + (plus || 0) + bonusOf(s), subj: s.subj, lv: s.levelUps, jp: s.jumps });
   }
   A.next = () => {
     const s = UI.ses; clearTimeout(s.adv);
@@ -434,9 +441,8 @@
   A.quit = () => { const s = UI.ses; clearTimeout(s && s.adv); if (s && s.kind === 'weekly') { if (s.mock) return confirmBox('Stop the practice test? Your score will not be saved.', () => go('wk'), () => {}); return s.answered ? wkFinish() : go('wk'); } if (s && s.kind === 'test') return confirmBox('Stop this test? It will not be saved.', () => { clearInterval(s.timer); go('tests'); }, () => {}); if (s && s.answered) finishSession(); else go('home'); };
   function finishSession() {
     const s = UI.ses, c = kid(), pr = prog(), t = now();
-    const bonus = s.levelUps.length * 3 + s.jumps.length * 5;
-    const before = E.stars(pr);
-    pr.sessions.push({ id: s.id, d: E.dayKey(s.start), t: s.start, u: t, ms: t - s.start, n: s.answered, c: s.correct, st: s.stars + bonus, subj: s.subj, lv: s.levelUps, jp: s.jumps });
+    const bonus = bonusOf(s), before = s.starsBefore;
+    logSession(s, pr);
     E.snapshot(pr, c, t);
     St.saveProg(c.id); St.flush();
     const after = E.stars(pr);
@@ -480,7 +486,7 @@
     const c = kid(), pr = prog(), r = TT.R(), y = TT.childYear(c);
     const items = mock ? W.buildTest(c, r) : W.buildPractice(c, pr, r);
     if (!items.length) return toast('No words to practise yet!');
-    UI.ses = { id: TT.uid(), kind: 'weekly', mock, items, i: 0, start: now(), stars: 0, correct: 0, answered: 0, tries: 0, st: {}, r, ans: [], ctx: { year: y, typing: !!c.settings.typing, noAudio: !tts.ok, mock } };
+    UI.ses = { id: TT.uid(), kind: 'weekly', starsBefore: E.stars(pr), mock, items, i: 0, start: now(), stars: 0, correct: 0, answered: 0, tries: 0, st: {}, r, ans: [], ctx: { year: y, typing: !!c.settings.typing, noAudio: !tts.ok, mock } };
     if (mock) items.forEach((it) => { it.q = W.question(r, it, 'test', UI.ses.ctx); tts.prefetchParts(it.q.sayParts); });
     go('wplay');
   }
@@ -519,6 +525,7 @@
       const score = s.tries === 0 && !st.peeks ? 1 : 0.5;
       W.log(pr, it, score, q.mode); s.answered++;
       if (score === 1) { s.stars++; s.correct++; starPop(); }
+      logWeekly(s, pr);
       st.lock = true; if (q.type === 'choice') { st.sel = resp; st.reveal = true; }
       st.fb = { k: 'good', h: `<b class="fbh">${PRAISE[Math.floor(Math.random() * PRAISE.length)]}</b>${score === 1 ? '' : 'You got there.'}` };
       St.saveProg(c.id); render();
@@ -537,7 +544,7 @@
       if (tts.ok && q.mode !== 'choose') tts.speakParts(['Nearly! Try again.'].concat(q.sayParts || [it.w]), 600);
       return;
     }
-    W.log(pr, it, 0, q.mode); s.answered++; St.saveProg(c.id);
+    W.log(pr, it, 0, q.mode); s.answered++; logWeekly(s, pr); St.saveProg(c.id);
     st.lock = true; st.reveal = true; st.next = true;
     if (q.type === 'choice') st.wrong = (st.wrong || []).concat(resp);
     const d = W.diff(given, q.answer), marked = d.some((x) => !x.ok) && given;
@@ -551,16 +558,20 @@
     if (s.i + 1 >= s.items.length) return wkFinish();
     s.i++; s.tries = 0; s.st = {}; render(); window.scrollTo(0, 0);
   }
+  function logWeekly(s, pr) {
+    const t = now();
+    E.saveSession(pr, { id: s.id + (s.mock ? 't' : ''), d: E.dayKey(s.start), t: s.start, u: t, ms: t - s.start, n: s.answered, c: s.correct, st: s.mock ? 0 : s.stars, subj: 'spelling', lv: [], jp: [], wk: 1 });
+  }
   function wkFinish() {
     const s = UI.ses, c = kid(), pr = prog(), t = now();
     if (s.done) return go('wdone');
     s.done = true;
-    const before = E.stars(pr);
+    const before = s.starsBefore;
     if (s.mock) {
       const score = s.ans.filter((a) => a && a.ok).length, max = s.items.length;
       pr.tests.push({ id: s.id, test: W.TEST_ID, l: c.wk ? c.wk.id : '', t: s.start, u: t, secs: Math.round((t - s.start) / 1000), score, max, by: {}, st: score, words: s.ans.map((a) => (a ? [a.w, a.ok ? 1 : 0, a.ok ? '' : String(a.given).slice(0, 30)] : null)).filter(Boolean) });
     }
-    pr.sessions.push({ id: s.id + (s.mock ? 't' : ''), d: E.dayKey(s.start), t: s.start, u: t, ms: t - s.start, n: s.answered, c: s.correct, st: s.mock ? 0 : s.stars, subj: 'spelling', lv: [], jp: [], wk: 1 });
+    logWeekly(s, pr);
     St.saveProg(c.id); St.flush();
     const after = E.stars(pr);
     s.newSticker = Math.floor(after / E.STICKER_EVERY) > Math.floor(before / E.STICKER_EVERY) ? E.STICKERS[(Math.floor(after / E.STICKER_EVERY) - 1) % E.STICKERS.length] : null;
@@ -833,7 +844,7 @@
     St.saveChild(c);
   };
   A.creset = (el) => confirmBox('Reset all progress for this child? This cannot be undone.', () => { St.data.prog[el.dataset.c] = E.newProgress(); St.saveProg(el.dataset.c); toast('Progress reset.'); go('parent', { tab: el.dataset.c }); });
-  A.cremove = (el) => confirmBox('Remove this child from the app?', () => { St.removeChild(el.dataset.c); go('parent', { tab: (fam().children[0] || {}).id || 'family' }); });
+  A.cremove = (el) => confirmBox('Remove this child and delete all their progress, on every device? This cannot be undone.', () => { St.removeChild(el.dataset.c); go('parent', { tab: (fam().children[0] || {}).id || 'family' }); });
 
   function familyPanel() {
     const cfg = St.config(), u = St.sync.user;
